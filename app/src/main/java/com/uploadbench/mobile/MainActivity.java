@@ -2,6 +2,7 @@ package com.uploadbench.mobile;
 
 import android.app.*;
 import android.content.*;
+import android.content.ClipboardManager;
 import android.content.res.ColorStateList;
 import android.database.Cursor;
 import android.graphics.*;

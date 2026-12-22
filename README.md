@@ -1,19 +1,32 @@
-# UploadBench — PC 0.6 / Android 0.5 — local-first creator workstation
+# UploadBench — PC 0.7 / Android 0.6 — local-first creator workstation
 
-Windows desktop first, Android mobile second. No developer-operated backend, paid API, ads, subscription, credential collection, or companion computer. Build/test applications, not store releases.
+Windows desktop first, Android mobile second. No UploadBench-operated backend, paid API calls, subscription, ads, credential collection or companion computer. These are developer test builds, not approved store releases.
 
-Prepare projects and files once, normalize hashtags, customize captions, and use the guided next destination. Windows opens the official browser destination and copies your caption. X, Threads and Bluesky composer links support prepared text; users attach media and finish publication. The active queue card offers one explicit publication confirmation that immediately moves to the next destination. Deferred items remain unverified. The optional Meta Business Suite route opens both connected accounts' workflow and requires separate verification. Windows file path copying is available for manual media selection. Android shares selected media and text with the installed app when compatible. Opening a destination is never treated as publication. This version reduces steps, not all redirects. No automated website scripting. PC 0.6 introduces authorized direct publishing for eligible connected YouTube, Bluesky and mastodon.social accounts; Android 0.5 retains the fast assisted queue. Tags are caption text, not special native tag/mention fields. Local manual confirmations and reported metrics remain available.
+## Start here
+1. Connect an eligible account using its official developer authorization (never enter your normal social account password). The account identity is verified before it is saved. Tokens or app passwords may need renewal or revocation at the issuing platform.
+2. Create a project, choose media, enter a shared caption and optional hashtag list, customize platform captions and select destinations.
+3. Review compatible connected accounts and their visibility. Public posts require an explicit selection. Submit the batch once; media goes from your device to each official platform endpoint. Platforms process assets independently, so one batch is not an atomic transaction.
+4. Review the per-platform receipt, draft or uncertain result. An accepted API response is not always proof of completion or visibility. Check the actual account before resetting an uncertain delivery to avoid duplicates. Use the assisted composer for remaining destinations.
 
-Public snapshots: the user can paste a public bsky.app post or mastodon.social status link and refresh public engagement counts. HTTPS requests go directly to the official public API; no credential needed; counts can lag and views are not supplied. Mastodon instance support intentionally limited to mastodon.social for the first validated implementation. Other seven platforms have official dashboard/platform links and manual metrics; no universal automatic posting or live private analytics. See `PLATFORM-ROUTES.md` for research and constraints.
+## Windows direct test routes
+| Destination | Direct support | Account requirements / limitations |
+| --- | --- | --- |
+| YouTube | One local video | OAuth Desktop app client JSON; private by default; explicit audience declaration of not made for kids. Unverified Google projects may be restricted to private video. |
+| Bluesky | Text and up to four JPEG/PNG images | Revocable app password; recognized Bluesky-hosted PDS only. Images under 1 MB; metadata removed. Video assisted. |
+| Mastodon | Text, images, one MP4 | Official OAuth on mastodon.social; private/unlisted/public; upload limit 40 MB each. |
+| Facebook | Page text, one local JPEG/PNG, local video Reel | Scoped Facebook Page token; public or platform draft; personal profiles unsupported. |
+| Instagram | Local video Reel; one photo from an existing HTTPS image URL | Professional account and Facebook Login for Business authorization; no local photo via this route; public posting only. |
+| Threads | Text; one image/video using an existing HTTPS media URL | Scoped token; no local media upload via this route; public posting only. |
+| LinkedIn | Member text, one local JPEG/PNG or MP4 | OpenID/profile/w_member_social; public; media upload and processing must be authorized by LinkedIn. |
+| Pinterest | Local photo or local video with a JPEG/PNG cover | Official token and owned board; secret or public board; production access may require Standard approval. |
+| X | Assisted composer only | No free official publish API is implemented. No automation of logged-in pages. |
 
-Windows: `python desktop/UploadBench.py` (Python 3.12 with Tkinter). GitHub Windows workflow packages a standalone EXE and smoke-tests it. Android: compile with SDK 36 and Gradle 8.11.1 / AGP 8.10.1; GitHub Actions verifies debug APK and runs local tests. No actual social account should be created or connected as part of unattended tests. User must complete real receiving-app and publication checks. Unsigned Windows executable may show standard reputation warning; use trusted build only. Android debug signature is for test installation, not store distribution.
+Meta, LinkedIn and Pinterest developer access may be restricted to test accounts or require review. No distributed OAuth client secrets are embedded; for the additional five providers, scoped test tokens must be issued by the official developer portal and entered into the local app. This is not yet universal consumer one-time login. All account credentials are held in the OS credential vault, not workspace JSON. Disconnect removes the local copy, not the platform authorization; revoke separately in the official account controls.
 
-## Direct PC publishing test
-- Accounts: YouTube requires an official Google OAuth **Desktop app** client JSON from your own API-enabled project. It opens the official OAuth sign-in once and stores authorization in Windows Credential Manager. Video privacy must be explicitly reviewed (private by default), not-made-for-kids declaration is required, and subscriber notifications are disabled; category defaults to People & Blogs. No support for made-for-kids videos in this build. User may instead use the assisted YouTube composer.
-- Mastodon: official OAuth with state/PKCE on a temporary loopback endpoint (only your PC), limited to mastodon.social. Direct text/images/MP4 up to 40 MB per file with the listed compatibility constraints.
-- Bluesky: only Bluesky-hosted accounts, authorize via a revocable app password, use text or up to four JPEG/PNG images under 1 MB each; images are re-encoded without metadata. Direct video is not enabled. Regular account passwords are never requested.
-- No credentials are bundled or written to workspace JSON. Session and refresh tokens use Windows Credential Manager. Disconnect removes the local token; revoke in the platform settings separately.
-- One review submits the selected eligible connected destinations. Returned IDs/links identify API acceptance, not necessarily completed video processing or public visibility. Unknown outcomes are blocked from blind retry until verified.
-- Facebook, Instagram, Threads, LinkedIn and Pinterest remain assisted pending official developer app registration, permissions, and compatible media paths. X API is paid; no unofficial scripting or paid requests are implemented. The Meta Business Suite combined route is available for connected eligible accounts.
-- YouTube reads authorized video statistics from the same account. Public read snapshots still exist for Bluesky and Mastodon. Missing metrics are not fabricated.
-- Unit tests use fixtures for write requests. No real creator account has been connected and no actual post has been published in automated tests.
+## Analytics
+Windows can refresh authorized YouTube video statistics and public Bluesky/mastodon.social engagement snapshots. Other official analytics dashboards and manual CSV reporting remain available, with unsupported metrics left blank. Analytics are not a claim of network-wide live coverage. Public measurements may lag.
+
+## Builds and verification
+Windows: Python 3.12/Tkinter; install `desktop/requirements.txt` then run `python desktop/UploadBench.py`. CI runs unit tests, public API connectivity checks, desktop GUI and packaged EXE smoke checks. Android uses SDK 36, Gradle 8.11.1 and AGP 8.10.1; CI compiles, lints and verifies debug signature. Neither automated fixture tests nor a successful build certify live account publishing. Verify your own authorized test accounts from the installed application with known test content; use private/draft/secret mode where allowed and explicitly opt in to any public test. Do not share account tokens or secrets in issue trackers or chats.
+
+Windows executable is unsigned and may show a reputation warning. Android APK uses a debug signature, which may not match previous CI installations; back up your local project data before uninstalling an older version. No live account write occurs in automated tests. 

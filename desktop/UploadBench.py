@@ -3,6 +3,7 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 from pathlib import Path
 from core import *
 import direct_publish as direct
+import extra_publish as extra
 BG='#10131d'; PANEL='#1b2030'; EDGE='#30394c'; TEXT='#f4f5fb'; MUTED='#aeb8cd'; PURPLE='#cdc5ff'; GREEN='#8de9c2'
 class App:
     def __init__(self,root):
@@ -52,7 +53,7 @@ class App:
             self.data['projects'].pop(self.index);self.data['projects'] or self.data['projects'].append(new_project());self.index=0;self.tab='Compose';self.save();self.project_list();self.render()
     def render(self):
         for child in self.main.winfo_children():child.destroy()
-        self.open_widgets={};self.head.config(text={'Compose':'Create a post','Queue':'Publishing queue','Accounts':'Connected accounts','Analytics':'Performance overview','Settings':'Workspace settings'}[self.tab]);self.sub.config(text={'Compose':'Create once, then keep publishing from one queue.','Queue':'Confirm each post once, then automatically open the next draft.','Accounts':'Connect once using official account authorization. Credentials stay in Windows Credential Manager.','Analytics':'Authorized YouTube and public Bluesky/Mastodon snapshots; other metrics are manually reported.','Settings':'Your projects and metrics are stored on this PC.'}[self.tab]);getattr(self,self.tab.lower())();self.canvas.yview_moveto(0)
+        self.open_widgets={};self.head.config(text={'Compose':'Create a post','Queue':'Publishing queue','Accounts':'Connected accounts','Analytics':'Performance overview','Settings':'Workspace settings'}[self.tab]);self.sub.config(text={'Compose':'Create once, then keep publishing from one queue.','Queue':'Submit connected accounts together; review only remaining manual destinations.','Accounts':'Connect once using official account authorization. Credentials stay in Windows Credential Manager.','Analytics':'Authorized YouTube and public Bluesky/Mastodon snapshots; other metrics are manually reported.','Settings':'Your projects and metrics are stored on this PC.'}[self.tab]);getattr(self,self.tab.lower())();self.canvas.yview_moveto(0)
     def input(self,card,label,value,multi=False):
         self.label(card,label,10,MUTED,True).pack(fill='x',pady=(8,4));w=tk.Text(card,height=5,wrap='word',bg=BG,fg=TEXT,insertbackground=TEXT,font=('Segoe UI',11),relief='flat',padx=9,pady=8) if multi else tk.Entry(card,bg=BG,fg=TEXT,insertbackground=TEXT,font=('Segoe UI',11),relief='flat');w.pack(fill='x',ipady=5);w.insert('1.0' if multi else 0,value);return w
     def compose(self):
@@ -60,7 +61,7 @@ class App:
         self.label(a,'Hashtags become caption text; special platform metadata and @mentions are not automatically resolved.',10,MUTED).pack(fill='x',pady=7)
         media=self.card(self.main);media.pack(fill='x',pady=(0,12));self.label(media,'Media files',16,TEXT,True).pack(fill='x');self.label(media,'Select once. Use the saved paths when a website asks for media.',10,MUTED).pack(fill='x');[self.label(media,Path(f).name,11).pack(fill='x',pady=3) for f in p['files']];r=tk.Frame(media,bg=PANEL);r.pack(fill='x',pady=8);self.button(r,'Add files',self.pick,True).pack(side='left');self.button(r,'Clear selection',self.clear_files).pack(side='left',padx=8)
         d=self.card(self.main);d.pack(fill='x',pady=(0,12));self.label(d,'Destinations',16,TEXT,True).pack(fill='x');self.open_widgets['dest']={};grid=tk.Frame(d,bg=PANEL);grid.pack(fill='x',pady=7)
-        for i,n in enumerate(PLATFORMS):v=tk.BooleanVar(value=n in p['destinations']);self.open_widgets['dest'][n]=v;ttk.Checkbutton(grid,text=n,variable=v).grid(row=i//3,column=i%3,sticky='w',padx=9,pady=7);grid.columnconfigure(i%3,weight=1)
+        for i,n in enumerate(PLATFORMS):v=tk.BooleanVar(value=n in p['destinations']);self.open_widgets['dest'][n]=v;ttk.Checkbutton(grid,text=n+(' · direct' if self.connected.get(n) else ' · assisted'),variable=v).grid(row=i//3,column=i%3,sticky='w',padx=9,pady=7);grid.columnconfigure(i%3,weight=1)
         self.button(d,'Customize platform caption',self.custom).pack(fill='x');self.button(self.main,'Review & publish',self.start_publishing,True).pack(fill='x',pady=6)
     def pick(self):
         self.collect();files=filedialog.askopenfilenames(filetypes=[('Media','*.png *.jpg *.jpeg *.webp *.mp4 *.mov *.m4v'),('All files','*.*')]);self.p()['files']=list(dict.fromkeys(self.p()['files']+list(files)));self.save();self.render()
@@ -88,7 +89,7 @@ class App:
         p['status'][n]='confirmed' if confirmed else 'deferred'
         self.save()
         self.render()
-        if not pending_destination(p):
+        if not pending_destination(p) and not self.direct_candidates():
             nxt=next_destination(p)
             if nxt:self.handoff(nxt)
     def meta_handoff(self):
@@ -108,7 +109,7 @@ class App:
 
     def handoff(self,n):
         p=self.p();
-        if p['status'].get(n) in ('confirmed','published_api','sending','unknown'):messagebox.showinfo('Already confirmed','Reset local confirmation before another handoff.');return
+        if p['status'].get(n) in ('confirmed','published_api','draft_api','sending','unknown'):messagebox.showinfo('Already confirmed','Reset local confirmation before another handoff.');return
         c=self.delivery_caption(n)
         if not c and not p['files']:messagebox.showinfo('Add content','Add a caption or media first.');return
         if c:self.copy_text(c)
@@ -137,10 +138,10 @@ class App:
             self.button(a,'Copy saved media paths',self.copy_paths).pack(fill='x',pady=(8,3))
             self.label(a,'Paste paths in the browser file chooser (replaces clipboard caption; use Copy caption below to restore it).',10,MUTED).pack(fill='x')
         for n in selected:
-            q=self.card(self.main);q.pack(fill='x',pady=(0,10));self.label(q,n,16,TEXT,True).pack(fill='x');state=p['status'].get(n,'draft');self.label(q,{'draft':'Not opened','handoff':'Opened · unverified','confirmed':'Confirmed by you','deferred':'Not published · deferred','published_api':'Accepted · API receipt; check processing/visibility','unknown':'Outcome uncertain · check the account','sending':'Sending · check before retry'}.get(state,'Unknown status'),10,GREEN if state in ('confirmed','published_api') else MUTED).pack(fill='x');self.label(q,self.delivery_caption(n)[:260] or 'No caption',10,MUTED).pack(fill='x',pady=5);r=tk.Frame(q,bg=PANEL);r.pack(fill='x');
+            q=self.card(self.main);q.pack(fill='x',pady=(0,10));self.label(q,n,16,TEXT,True).pack(fill='x');state=p['status'].get(n,'draft');self.label(q,{'draft':'Not opened','handoff':'Opened · unverified','confirmed':'Confirmed by you','deferred':'Not published · deferred','published_api':'Accepted · API receipt; check processing/visibility','draft_api':'Saved as a platform draft · not published','unknown':'Outcome uncertain · check the account','sending':'Sending · check before retry'}.get(state,'Unknown status'),10,GREEN if state in ('confirmed','published_api') else MUTED).pack(fill='x');self.label(q,p.get('delivery_errors',{}).get(n,''),10,MUTED).pack(fill='x') if state=='unknown' else None;self.label(q,self.delivery_caption(n)[:260] or 'No caption',10,MUTED).pack(fill='x',pady=5);r=tk.Frame(q,bg=PANEL);r.pack(fill='x');
             if state in ('draft','handoff','deferred'):self.button(r,'Copy & open',lambda n=n:self.handoff(n)).pack(side='left');self.button(r,'Copy caption',lambda n=n:self.copy_text(self.delivery_caption(n))).pack(side='left',padx=4);
             if state=='handoff':self.button(r,'Record link & confirm',lambda n=n:self.confirm(n),True).pack(side='left',padx=8)
-            if state in ('confirmed','published_api'):self.button(r,'Add post link',lambda n=n:self.add_link(n)).pack(side='left');self.button(r,'Reset confirmation',lambda n=n:self.reset(n)).pack(side='left',padx=5);self.label(q,p['links'].get(n,''),10,MUTED).pack(fill='x')
+            if state in ('confirmed','published_api','draft_api'):self.button(r,'Add post link',lambda n=n:self.add_link(n)).pack(side='left');self.button(r,'Reset confirmation',lambda n=n:self.reset(n)).pack(side='left',padx=5);self.label(q,p['links'].get(n,''),10,MUTED).pack(fill='x')
             if state in ('unknown','sending'):self.button(r,'Resolve uncertain result',lambda n=n:self.resolve_unknown(n)).pack(side='left')
     def confirm(self,n):
         if not messagebox.askyesno('Verify post','Have you checked your actual published post in the intended account?'):return
@@ -159,7 +160,7 @@ class App:
             self.save();self.render()
         except ValueError as e:messagebox.showerror('Invalid link',str(e))
     def reset(self,n):
-        if messagebox.askyesno('Reset local status','This does not delete any published post. Continue?'):self.p()['status'].pop(n,None);self.p()['links'].pop(n,None);self.save();self.render()
+        if messagebox.askyesno('Reset local status','This does not delete any published post. Continue?'):self.p()['status'].pop(n,None);self.p()['links'].pop(n,None);self.p().get('delivery_errors',{}).pop(n,None);self.save();self.render()
     def analytics(self):
         a=self.card(self.main);a.pack(fill='x',pady=(0,12));self.label(a,'Project engagement snapshots',17,TEXT,True).pack(fill='x');self.label(a,'YouTube: authorized views, likes and comments. Bluesky and mastodon.social: public engagement counts. Unavailable metrics remain blank.',10,MUTED).pack(fill='x',pady=5);self.button(a,'Refresh project metrics',self.refresh_project,True).pack(fill='x',pady=6);self.button(a,'Refresh public post link',self.live).pack(fill='x',pady=6);self.button(a,'Record reported metrics manually',self.manual).pack(fill='x');self.button(a,'Export metrics to CSV',self.export).pack(fill='x',pady=6)
         for m in self.data['metrics']:
@@ -221,16 +222,21 @@ class App:
             except Exception:self.connected[n]=None
     def accounts(self):
         notes={'Instagram':'Meta app permissions and eligible professional account required. Local image hosting needs a supported route.','Facebook':'Authorized Facebook Page and publishing permissions required.','X':'Official API is paid; free assisted route only.','LinkedIn':'App registration and appropriate posting permissions required.','Threads':'Meta app and supported media publishing permissions required.','Pinterest':'Production publishing requires approved Standard access.'}
+        portals={'YouTube':'https://console.cloud.google.com/apis/credentials','Bluesky':'https://bsky.app/settings/app-passwords','Mastodon':'https://mastodon.social/','Facebook':'https://developers.facebook.com/apps/','Instagram':'https://developers.facebook.com/apps/','Threads':'https://developers.facebook.com/apps/','LinkedIn':'https://www.linkedin.com/developers/apps','Pinterest':'https://developers.pinterest.com/apps/'}
+        overview=self.card(self.main);overview.pack(fill='x',pady=(0,10))
+        self.label(overview,'Connect accounts once · '+str(sum(bool(x) for x in self.connected.values()))+' / 8 direct',17,TEXT,True).pack(fill='x')
+        self.label(overview,'Developer test access may require official app setup and review. Your token is stored only on this computer; you may need to reconnect when it expires.',11,MUTED).pack(fill='x',pady=4)
         for n in PLATFORMS:
             a=self.card(self.main);a.pack(fill='x',pady=(0,10));self.label(a,n,17,TEXT,True).pack(fill='x')
             if n in direct.NAMES:
                 account=self.connected.get(n)
                 if account:
-                    self.label(a,'Connected · '+account.get('label','Account'),11,GREEN).pack(fill='x')
+                    self.label(a,'Identity verified · '+account.get('label','Account'),11,GREEN).pack(fill='x')
                     self.button(a,'Disconnect locally',lambda n=n:self.disconnect(n)).pack(fill='x',pady=5)
                 else:
-                    self.label(a,{'YouTube':'Connect using a Google desktop OAuth client JSON.','Bluesky':'Authorize using a revocable Bluesky app password.','Mastodon':'Sign in once on mastodon.social.'}[n],11,MUTED).pack(fill='x')
+                    self.label(a,{'YouTube':'Connect using a Google desktop OAuth client JSON.','Bluesky':'Authorize using a revocable Bluesky app password.','Mastodon':'Sign in once on mastodon.social.','Facebook':'Developer test access: authorized Page token.','Instagram':'Developer test access: professional ID and Facebook Login for Business token.','Threads':'Developer test access: token with Threads publishing access.','LinkedIn':'Developer test access: OpenID and w_member_social token.','Pinterest':'Developer test access: token and owned board ID.'}[n],11,MUTED).pack(fill='x')
                     self.button(a,'Connect '+n,lambda n=n:self.connect(n),True).pack(fill='x',pady=5)
+                    if n in portals and n!='Mastodon':self.button(a,'Official developer setup',lambda n=n:webbrowser.open(portals[n])).pack(fill='x',pady=3)
             else:
                 self.label(a,'Assisted only · '+notes[n],11,MUTED).pack(fill='x')
     def disconnect(self,n):
@@ -257,7 +263,17 @@ class App:
             password=simpledialog.askstring('Bluesky app password','App password (not account password)',show='•')
             if not password:return
             fn=direct.bluesky_connect;params=(handle,password)
-        else:fn=direct.mastodon_connect
+        elif n=='Mastodon':fn=direct.mastodon_connect
+        elif n in extra.NAMES:
+            info={'Facebook':'pages_manage_posts, pages_read_engagement and Page access token','Instagram':'Facebook Login for Business, instagram_content_publish and professional account ID','Threads':'threads_basic and threads_content_publish','LinkedIn':'openid, profile, w_member_social','Pinterest':'user_accounts:read, boards:read, pins:write'}
+            if not messagebox.askokcancel(n+' developer connection','Use an access token obtained through the official developer portal (not your normal password). Required access: '+info[n]+'. Provider approval may be necessary, and tokens may expire.'):return
+            token=simpledialog.askstring(n+' access token','Paste the official scoped token on your PC only',show='•')
+            if not token:return
+            account=simpledialog.askstring('Instagram professional account','Numeric Instagram professional account ID') if n=='Instagram' else ''
+            board=simpledialog.askstring('Pinterest board','Numeric owned board ID') if n=='Pinterest' else ''
+            if (n=='Instagram' and not account) or (n=='Pinterest' and not board):return
+            fn=extra.connect;params=(n,token,account,board)
+        else:return
         self.direct_busy=True;win,status=self.operation_dialog('Connecting '+n,'Complete the official authorization in your browser if requested.')
         def worker():
             try:
@@ -276,50 +292,76 @@ class App:
         if self.direct_busy or self.readonly:return
         p=self.p();available=self.direct_candidates()
         if not available:return
-        win=tk.Toplevel(self.root);win.title('Review direct publishing');win.configure(bg=BG);win.geometry('670x590');win.transient(self.root);win.grab_set()
+        win=tk.Toplevel(self.root);win.title('Review direct publishing');win.configure(bg=BG);win.geometry('780x700');win.minsize(620,500);win.transient(self.root);win.grab_set()
         self.label(win,'Review & publish connected accounts',20,TEXT,True).pack(fill='x',padx=16,pady=(16,5))
-        self.label(win,'Only checked, eligible accounts will receive media. Nothing is submitted until you press Publish selected.',11,MUTED).pack(fill='x',padx=16,pady=4)
+        self.label(win,'Choose the accounts, their visibility, and any required media options. Press Publish selected once to send all checked destinations.',11,MUTED).pack(fill='x',padx=16,pady=4)
         self.label(win,'Media: '+(', '.join(Path(x).name for x in p['files']) or 'Text only'),10,TEXT).pack(fill='x',padx=16,pady=4)
+        footer=tk.Frame(win,bg=BG,padx=16,pady=12);footer.pack(side='bottom',fill='x')
+        viewport=tk.Frame(win,bg=BG);viewport.pack(fill='both',expand=True)
+        canvas=tk.Canvas(viewport,bg=BG,highlightthickness=0);scroll=ttk.Scrollbar(viewport,orient='vertical',command=canvas.yview);scroll.pack(side='right',fill='y');canvas.pack(side='left',fill='both',expand=True);canvas.configure(yscrollcommand=scroll.set);inner=tk.Frame(canvas,bg=BG);window=canvas.create_window((0,0),window=inner,anchor='nw');inner.bind('<Configure>',lambda e:canvas.configure(scrollregion=canvas.bbox('all')));canvas.bind('<Configure>',lambda e:canvas.itemconfig(window,width=e.width))
         choices={};audience=tk.BooleanVar(value=False)
         for n in available:
-            a=self.card(win);a.pack(fill='x',padx=16,pady=4);body=self.delivery_caption(n)
-            try:direct.preflight(n,p['title'],body,p['files']);issue=None
-            except direct.ConnectError as e:issue=str(e)
-            selected=tk.BooleanVar(value=issue is None);privacy=tk.StringVar(value={'YouTube':'private','Mastodon':'unlisted','Bluesky':'public'}[n]);choices[n]=(selected,privacy,body,issue)
-            check=ttk.Checkbutton(a,text=n+' · '+self.connected[n].get('label',''),variable=selected)
-            if issue:check.state(['disabled'])
-            check.pack(anchor='w');self.label(a,issue or ((body[:100]+'…') if len(body)>100 else body or 'No caption'),10,MUTED).pack(fill='x')
-            opts=('public',) if n=='Bluesky' else ('private','unlisted','public')
-            ttk.Combobox(a,textvariable=privacy,values=opts,state='readonly',width=12).pack(anchor='w',pady=3)
+            a=self.card(inner);a.pack(fill='x',padx=16,pady=4);body=self.delivery_caption(n)
+            url=tk.StringVar();cover=tk.StringVar()
+            defaults={'YouTube':'private','Mastodon':'unlisted','Bluesky':'public','Facebook':'draft','Instagram':'public','Threads':'public','LinkedIn':'public','Pinterest':'private' if self.connected[n].get('board_privacy')=='SECRET' else 'public'}
+            privacy=tk.StringVar(value=defaults[n]);selected=tk.BooleanVar(value=False)
+            choices[n]=(selected,privacy,body,url,cover)
+            try:direct.preflight(n,p['title'],body,p['files'],{})
+            except direct.ConnectError as e:initial_error=str(e)
+            else:initial_error=None;selected.set(defaults[n]!='public')
+            if initial_error:self.label(a,initial_error,10,MUTED).pack(fill='x')
+            ttk.Checkbutton(a,text=n+' · '+self.connected[n].get('label',''),variable=selected).pack(anchor='w')
+            self.label(a,(body[:100]+'…') if len(body)>100 else body or 'No caption',10,MUTED).pack(fill='x')
+            opts={'Facebook':('draft','public'),'Pinterest':('private','public'),'Mastodon':('unlisted','public','private'),'YouTube':('private','unlisted','public')}.get(n,('public',))
+            ttk.Combobox(a,textvariable=privacy,values=opts,state='readonly',width=14).pack(anchor='w',pady=3)
             if n=='YouTube':ttk.Checkbutton(a,text='I confirm this video is not made for kids',variable=audience).pack(anchor='w')
+            if n in ('Instagram','Threads') and p['files']:
+                self.label(a,'Public HTTPS media URL (Threads media and Instagram photos only; Instagram local Reels ignore this). Must match your selected content.',10,MUTED).pack(fill='x')
+                ttk.Entry(a,textvariable=url).pack(fill='x',pady=3)
+            if n=='Pinterest' and p['files']:
+                self.button(a,'Choose video cover image',lambda v=cover:v.set(filedialog.askopenfilename(filetypes=[('Image','*.jpg *.jpeg *.png')]) or v.get())).pack(anchor='w')
+                self.label(a,'Video cover must be a local JPEG/PNG.',10,MUTED).pack(fill='x')
+        def select_compatible():
+            for n,v in choices.items():
+                try:direct.preflight(n,p['title'],v[2],p['files'],{'media_url':v[3].get().strip(),'cover_path':v[4].get()})
+                except direct.ConnectError:v[0].set(False)
+                else:v[0].set(True)
+        self.button(footer,'Select all compatible · includes public posts',select_compatible).pack(fill='x',pady=(0,6))
         def begin():
-            selected=[(n,v[1].get(),v[2]) for n,v in choices.items() if v[0].get() and not v[3]]
-            if not selected:return
-            if any(n=='YouTube' for n,_,_ in selected) and not audience.get():
+            selected=[]
+            for n,v in choices.items():
+                if not v[0].get():continue
+                options={'media_url':v[3].get().strip(),'cover_path':v[4].get()}
+                try:direct.preflight(n,p['title'],v[2],p['files'],options)
+                except direct.ConnectError as e:messagebox.showinfo(n+' needs attention',str(e),parent=win);return
+                selected.append((n,v[1].get(),v[2],options))
+            if not selected:messagebox.showinfo('Select accounts','Choose at least one compatible account.',parent=win);return
+            if any(n=='YouTube' for n,_,_,_ in selected) and not audience.get():
                 messagebox.showinfo('Audience declaration required','Confirm the actual audience setting or uncheck YouTube and use its official composer.',parent=win);return
             win.destroy();self.run_direct(selected,audience.get())
-        self.button(win,'Publish selected',begin,True).pack(fill='x',padx=16,pady=10)
-        self.button(win,'Cancel',win.destroy).pack(fill='x',padx=16)
+        self.button(footer,'Submit selected accounts at chosen visibility',begin,True).pack(fill='x')
+        self.button(footer,'Cancel',win.destroy).pack(fill='x',pady=(5,0))
     def run_direct(self,selected,not_for_kids):
         import uuid
         if self.direct_busy or self.readonly:return
         p=self.p();snapshot={'title':p['title'],'files':list(p['files']),'tags':p['tags']}
         previous=dict(p['status'])
-        for n,_,_ in selected:p['status'][n]='sending'
+        for n,_,_,_ in selected:p['status'][n]='sending';p.setdefault('delivery_errors',{}).pop(n,None)
         try:save_workspace(self.path,self.data)
         except OSError:
             p['status']=previous;messagebox.showerror('Workspace','Could not safely save the publication queue. Nothing was sent.');return
         self.direct_busy=True;win,status=self.operation_dialog('Publishing selected accounts','Starting authorized uploads…')
         def worker():
-            for n,privacy,body in selected:
+            for n,privacy,body,options in selected:
                 self.root.after(0,lambda n=n:status.config(text='Uploading to '+n+'…'))
                 try:
-                    link=direct.publish(n,self.connected[n],snapshot['title'],body,snapshot['files'],privacy,str(uuid.uuid4()),snapshot['tags'],False if not_for_kids else None);err=None
+                    link=direct.publish(n,self.connected[n],snapshot['title'],body,snapshot['files'],privacy,str(uuid.uuid4()),snapshot['tags'],False if not_for_kids else None,options);err=None
                 except direct.ConnectError as e:link=None;err=str(e)
                 except Exception:link=None;err='No confirmed API receipt. Check the platform before retrying.'
-                def result(n=n,link=link,err=err):
-                    p['status'][n]='published_api' if link else 'unknown'
+                def result(n=n,privacy=privacy,link=link,err=err):
+                    p['status'][n]=('draft_api' if privacy=='draft' else 'published_api') if link else 'unknown'
                     if link:p['links'][n]=link
+                    if err:p.setdefault('delivery_errors',{})[n]=err
                     self.save();self.statusvar.set(n+': '+('API receipt received' if link else err))
                 self.root.after(0,result)
             def finish():

@@ -6,7 +6,8 @@ from urllib.parse import urlsplit, urlencode, parse_qs
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from core import tags
 
-NAMES=('YouTube','Bluesky','Mastodon')
+EXTRA_NAMES=('Facebook','Instagram','Threads','LinkedIn','Pinterest')
+NAMES=('YouTube','Bluesky','Mastodon')+EXTRA_NAMES
 SERVICE='UploadBench-direct-v1'
 class ConnectError(ValueError): pass
 def vault_get(name):
@@ -45,7 +46,7 @@ def bluesky_connect(handle,password):
         raise ConnectError('Enter your Bluesky handle and a revocable app password, not your account password.')
     s=req('POST','https://bsky.social/xrpc/com.atproto.server.createSession',json={'identifier':handle,'password':password})
     if not all(s.get(k) for k in ('did','accessJwt','refreshJwt','handle')):raise ConnectError('Session was not authorized.')
-    endpoint=next((x.get('serviceEndpoint') for x in (s.get('didDoc') or {}).get('service',[]) if x.get('id')=='#atproto_pds'),None)
+    endpoint=next((x.get('serviceEndpoint') for x in (s.get('didDoc') or {}).get('service',[]) if x.get('id') in ('#atproto_pds',s.get('did','')+'#atproto_pds')),None)
     # Bluesky-hosted PDS only; never forward credentials to a host returned by an untrusted DID document.
     if not endpoint or not _url_ok(endpoint) or not _blue_host(urlsplit(endpoint).hostname) or urlsplit(endpoint).path not in ('','/'):
         raise ConnectError('This build supports only Bluesky-hosted accounts with a recognized PDS.')
@@ -99,7 +100,10 @@ def youtube_connect(path):
     if len(items)!=1:raise ConnectError('Select a single YouTube channel during authorization.')
     a={'label':items[0]['snippet']['title'],'id':items[0]['id'],'credentials':json.loads(creds.to_json())}
     vault_put('YouTube',a);return a['label']
-def preflight(name,title,body,files):
+def preflight(name,title,body,files,options=None):
+    if name in EXTRA_NAMES:
+        from extra_publish import preflight as other_preflight
+        return other_preflight(name,title,body,files,options)
     paths=[pathlib.Path(x) for x in files]
     if any(not p.is_file() or p.stat().st_size==0 for p in paths):raise ConnectError('A local media file is missing or empty.')
     mime=[mimetypes.guess_type(str(p))[0] or '' for p in paths]
@@ -182,7 +186,10 @@ def youtube_publish(a,title,body,paths,privacy,tag_text):
     video=result.get('id','')
     if not re.fullmatch(r'[A-Za-z0-9_-]{11}',video):raise ConnectError('YouTube did not return a valid video ID.')
     return 'https://www.youtube.com/watch?v='+video
-def publish(name,a,title,body,files,visibility,key,tag_text='',made_for_kids=None):
+def publish(name,a,title,body,files,visibility,key,tag_text='',made_for_kids=None,options=None):
+    if name in EXTRA_NAMES:
+        from extra_publish import publish as other_publish
+        return other_publish(name,a,title,body,files,visibility,options)
     paths,mime=preflight(name,title,body,files)
     if name=='Bluesky':
         if visibility!='public':raise ConnectError('Bluesky posts are public.')

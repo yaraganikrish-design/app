@@ -96,7 +96,7 @@ public class MainActivity extends Activity {
         for(String name:Workspace.PLATFORMS){PlatformRoute.Platform platform=PlatformRoute.get(name);LinearLayout line=row();line.setPadding(0,dp(4),0,dp(4));line.addView(platformMark(platform));LinearLayout labels=col();labels.setPadding(dp(10),0,0,0);labels.addView(text(name,15,TEXT,true));labels.addView(text(installed(platform)?"App installed":"Check on device / not installed",11,MUTED,false));line.addView(labels,new LinearLayout.LayoutParams(0,-2,1));CheckBox c=new CheckBox(this);c.setButtonTintList(ColorStateList.valueOf(ACCENT));c.setChecked(p.destinations.contains(name));c.setContentDescription("Include "+name);c.setMinHeight(dp(48));c.setOnCheckedChangeListener((v,on)->{if(on)p.destinations.add(name);else p.destinations.remove(name);save();});line.setOnClickListener(v->c.setChecked(!c.isChecked()));line.addView(c);d.addView(line);}
         gap(d,9);button(d,"Customize captions",false,()->chooseCaption(p));attach(d);
         LinearLayout timing=card();timing.addView(text("Plan time",17,TEXT,true));gap(timing,5);timing.addView(text(p.scheduled==0?"Not planned":date(p.scheduled),13,MUTED,false));gap(timing,10);two(timing,"Choose time",()->schedule(p),"Clear time",()->{p.scheduled=0;save();render();});gap(timing,6);timing.addView(text("Local planning only. The app does not publish in the background.",12,MUTED,false));attach(timing);
-        button(content,"Review publishing queue",true,()->{save();tab="Queue";render();scroll.scrollTo(0,0);});
+        button(content,"Start publishing",true,()->{save();tab="Queue";render();scroll.scrollTo(0,0);String next=PostText.next(p.destinations,p.status);if(PostText.pending(p.destinations,p.status)==null&&next!=null)share(p,next);});
     }
     private void changeMedia(Workspace.Post p,Runnable action){
         if(!p.hasAttempt()){action.run();return;}
@@ -131,21 +131,39 @@ public class MainActivity extends Activity {
     private void queue(){
         Workspace.Post p=current();head("Publishing queue",title(p)+" · "+p.confirmed()+"/"+p.destinations.size()+" confirmed by you");
         if(!p.destinations.isEmpty()){LinearLayout progress=card();progress.addView(text("Publishing progress",16,TEXT,true));gap(progress,8);ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setMax(p.destinations.size());bar.setProgress(p.confirmed());bar.setProgressTintList(ColorStateList.valueOf(GREEN));bar.setProgressBackgroundTintList(ColorStateList.valueOf(EDGE));progress.addView(bar,new LinearLayout.LayoutParams(-1,dp(10)));gap(progress,8);progress.addView(text(p.confirmed()+" of "+p.destinations.size()+" manually confirmed",13,MUTED,false));attach(progress);}
-        String next=PostText.next(p.destinations,p.status);if(next!=null){LinearLayout fast=card();fast.addView(text("Next up · "+next,20,TEXT,true));gap(fast,6);fast.addView(text("Copy the prepared caption and open the next destination. Confirm publication when you return.",12,MUTED,false));gap(fast,10);button(fast,"Copy & share next",true,()->{copy(p,next);share(p,next);});attach(fast);}
+        String pending=PostText.pending(p.destinations,p.status),next=PostText.next(p.destinations,p.status);
+        if(pending!=null){LinearLayout fast=card();fast.addView(text("Reviewing · "+pending,20,TEXT,true));gap(fast,6);fast.addView(text("After checking the actual post, confirm once to continue to the next destination.",12,MUTED,false));gap(fast,10);button(fast,"Published · Continue",true,()->finishAndNext(p,pending,true));gap(fast,8);two(fast,"Reopen",()->share(p,pending),"Do later",()->finishAndNext(p,pending,false));attach(fast);}
+        else if(next!=null){LinearLayout fast=card();fast.addView(text("Next up · "+next,20,TEXT,true));gap(fast,6);fast.addView(text("Your caption and compatible media are ready. Final publication is confirmed in the social app.",12,MUTED,false));gap(fast,10);button(fast,"Share to "+next,true,()->share(p,next));attach(fast);}
+        if(pending==null&&PostText.canGroupMeta(p.destinations,p.status,p.caption("Instagram"),p.caption("Facebook"))&&getPackageManager().getLaunchIntentForPackage("com.facebook.pages.app")!=null){LinearLayout meta=card();meta.addView(text("Facebook + Instagram",18,TEXT,true));gap(meta,5);meta.addView(text("Use Meta Business Suite for connected accounts. Select both, add the media there, then verify each post.",12,MUTED,false));gap(meta,8);button(meta,"Open Meta Business Suite",true,()->metaHandoff(p));attach(meta);}
         if(p.destinations.isEmpty()){LinearLayout c=card();c.addView(text("Choose destinations in Composer.",14,MUTED,false));attach(c);}
         if(p.scheduled>0){LinearLayout c=card();c.addView(text("Planned: "+date(p.scheduled),14,TEXT,true));c.addView(text(p.scheduled<System.currentTimeMillis()?"Planned time has passed. Review before sharing.":"Local plan. No background auto-publish.",12,AMBER,false));attach(c);}
         for(String dest:Workspace.PLATFORMS){
             if(!p.destinations.contains(dest))continue;LinearLayout c=card();LinearLayout heading=row();heading.addView(platformMark(PlatformRoute.get(dest)));TextView platformName=text(dest,18,TEXT,true);platformName.setPadding(dp(11),0,0,0);heading.addView(platformName);c.addView(heading);gap(c,6);
-            String st=p.state(dest);c.addView(text(Workspace.CONFIRMED.equals(st)?"Confirmed by you":Workspace.SHARED.equals(st)?"Handoff started · publication unverified":"Not shared",12,Workspace.CONFIRMED.equals(st)?GREEN:MUTED,false));gap(c,10);
+            String st=p.state(dest);c.addView(text(Workspace.CONFIRMED.equals(st)?"Confirmed by you":Workspace.SHARED.equals(st)?"Handoff started · publication unverified":QueuePolicy.DEFERRED.equals(st)?"Not published · deferred":"Not shared",12,Workspace.CONFIRMED.equals(st)?GREEN:MUTED,false));gap(c,10);
             String cap=p.caption(dest);c.addView(text(cap.length()>150?cap.substring(0,150)+"…":cap.isEmpty()?"No caption":cap,13,MUTED,false));gap(c,10);
             two(c,"Edit caption",()->caption(p,dest),"Copy caption",()->copy(p,dest));gap(c,8);
-            if(Workspace.CONFIRMED.equals(st)){if(p.links.containsKey(dest))c.addView(text(p.links.get(dest),11,MUTED,false));gap(c,6);button(c,"Reset confirmation",false,()->new AlertDialog.Builder(this).setTitle("Reset confirmation?").setMessage("The post will not be deleted from the platform.").setNegativeButton("Cancel",null).setPositiveButton("Reset",(d,v)->{p.reset(dest);save();render();}).show());}
-            else{button(c,"Share to "+dest,true,()->share(p,dest));if(p.media.size()>1){gap(c,7);button(c,"Choose media for this share",false,()->selectMedia(p,dest));}if(Workspace.SHARED.equals(st)){gap(c,7);button(c,"I verified publication",false,()->confirm(p,dest));}}
+            if(Workspace.CONFIRMED.equals(st)){if(p.links.containsKey(dest))c.addView(text(p.links.get(dest),11,MUTED,false));gap(c,6);button(c,"Add post link",false,()->addPostLink(p,dest));gap(c,6);button(c,"Reset confirmation",false,()->new AlertDialog.Builder(this).setTitle("Reset confirmation?").setMessage("The post will not be deleted from the platform.").setNegativeButton("Cancel",null).setPositiveButton("Reset",(d,v)->{p.reset(dest);save();render();}).show());}
+            else{button(c,"Share to "+dest,true,()->share(p,dest));if(p.media.size()>1){gap(c,7);button(c,"Choose media for this share",false,()->selectMedia(p,dest));}if(Workspace.SHARED.equals(st)){gap(c,7);button(c,"Record link & confirm",false,()->confirm(p,dest));}}
             attach(c);
         }
         LinearLayout hint=card();hint.addView(text("Actual publication",15,TEXT,true));gap(hint,5);hint.addView(text("UploadBench opens the intended official app when it accepts the content. If it cannot, you can use the share menu or open that app manually. Finish publishing and verify the correct account.",12,MUTED,false));attach(hint);
     }
-    private void copy(Workspace.Post p,String dest){ClipboardManager cm=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);if(cm!=null){cm.setPrimaryClip(ClipData.newPlainText("UploadBench caption",p.caption(dest)));toast("Caption copied.");}}
+    private void copy(Workspace.Post p,String dest){copyCaption(p,dest);toast("Caption copied.");}
+    private void copyCaption(Workspace.Post p,String dest){ClipboardManager cm=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);if(cm!=null&&!p.caption(dest).isEmpty())cm.setPrimaryClip(ClipData.newPlainText("UploadBench caption",p.caption(dest)));}
+    private void finishAndNext(Workspace.Post p,String dest,boolean confirmed){
+        if(!Workspace.SHARED.equals(p.state(dest)))return;
+        p.status.put(dest,confirmed?QueuePolicy.confirm(p.state(dest)):QueuePolicy.DEFERRED);
+        save();render();scroll.scrollTo(0,0);
+        if(PostText.pending(p.destinations,p.status)==null){String next=PostText.next(p.destinations,p.status);if(next!=null)share(p,next);}
+    }
+    private void metaHandoff(Workspace.Post p){
+        if(!PostText.canGroupMeta(p.destinations,p.status,p.caption("Instagram"),p.caption("Facebook")))return;
+        Intent launch=getPackageManager().getLaunchIntentForPackage("com.facebook.pages.app");
+        if(launch==null){toast("Meta Business Suite is unavailable.");return;}
+        copyCaption(p,"Instagram");
+        try{startActivity(launch);p.status.put("Instagram",QueuePolicy.SHARED);p.status.put("Facebook",QueuePolicy.SHARED);save();render();}
+        catch(ActivityNotFoundException|SecurityException ex){toast("Could not open Meta Business Suite.");}
+    }
     private boolean installed(PlatformRoute.Platform p){try{getPackageManager().getPackageInfo(p.pkg,0);return true;}catch(android.content.pm.PackageManager.NameNotFoundException|SecurityException e){return false;}}
     private TextView platformMark(PlatformRoute.Platform p){TextView m=text(p.mark,15,p.color,true);m.setGravity(Gravity.CENTER);m.setBackground(bg(0xff242938,EDGE,12));m.setLayoutParams(new LinearLayout.LayoutParams(dp(43),dp(43)));return m;}
     private void handoffStarted(Workspace.Post p,String dest){p.status.put(dest,QueuePolicy.share(p.state(dest)));save();render();}
@@ -172,9 +190,14 @@ public class MainActivity extends Activity {
         if(!p.title.isEmpty())i.putExtra(Intent.EXTRA_SUBJECT,p.title);
         if(!uris.isEmpty()){ClipData clip=ClipData.newUri(getContentResolver(),"UploadBench media",uris.get(0));for(int j=1;j<uris.size();j++)clip.addItem(new ClipData.Item(uris.get(j)));i.setClipData(clip);
             if(uris.size()>1)i.putParcelableArrayListExtra(Intent.EXTRA_STREAM,uris);else i.putExtra(Intent.EXTRA_STREAM,uris.get(0));i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);}
+        copyCaption(p,dest);
         Intent target=new Intent(i).setPackage(PlatformRoute.get(dest).pkg);
         if(target.resolveActivity(getPackageManager())!=null){try{startActivity(target);handoffStarted(p,dest);return;}catch(ActivityNotFoundException|SecurityException ignored){}}
         fallback(p,dest,i);
+    }
+    private void addPostLink(Workspace.Post p,String dest){
+        EditText link=new EditText(this);link.setHint("Published post URL");link.setText(p.links.getOrDefault(dest,""));link.setInputType(android.text.InputType.TYPE_TEXT_VARIATION_URI|android.text.InputType.TYPE_CLASS_TEXT);
+        new AlertDialog.Builder(this).setTitle("Add post link for analytics").setView(link).setNegativeButton("Cancel",null).setPositiveButton("Save",(d,v)->{String val=link.getText().toString().trim();if(val.isEmpty())p.links.remove(dest);else{Uri u=Uri.parse(val);if(!"https".equalsIgnoreCase(u.getScheme())||u.getHost()==null){toast("Invalid HTTPS link.");return;}p.links.put(dest,val);}save();render();}).show();
     }
     private void confirm(Workspace.Post p,String dest){EditText link=new EditText(this);link.setHint("Post link (optional)");link.setInputType(android.text.InputType.TYPE_TEXT_VARIATION_URI|android.text.InputType.TYPE_CLASS_TEXT);
         new AlertDialog.Builder(this).setTitle("Confirm "+dest+" publication?").setMessage("Confirm only after checking the post in your intended account. This confirmation is manual.").setView(link).setNegativeButton("Cancel",null).setPositiveButton("Confirm",(d,v)->{

@@ -32,6 +32,24 @@ def caption(base, raw):
 def next_destination(project):
     return next((p for p in PLATFORMS if p in project['destinations'] and project['status'].get(p,'draft')=='draft'),None)
 
+def pending_destination(project):
+    return next((p for p in PLATFORMS if p in project['destinations'] and project['status'].get(p)=='handoff'),None)
+
+def destination_url(name, text):
+    """Explicit review link; never submits a post. Text sent only when user opens the destination."""
+    routes={'X':'https://twitter.com/intent/tweet','Bluesky':'https://bsky.app/intent/compose','Threads':'https://www.threads.com/intent/post'}
+    url=routes.get(name)
+    if url and text:
+        query=urllib.parse.urlencode({'text':text},quote_via=urllib.parse.quote)
+        if len(query)<=1800:return url+'?'+query
+    return PLATFORMS[name][0]
+
+def can_group_meta(project):
+    return all(n in project['destinations'] and project['status'].get(n,'draft')=='draft' for n in ('Instagram','Facebook')) and caption(project['overrides'].get('Instagram',project['caption']),project['tags'])==caption(project['overrides'].get('Facebook',project['caption']),project['tags'])
+
+def media_path_text(files):
+    return ' '.join('"'+str(Path(f).resolve())+'"' for f in files if Path(f).is_file())
+
 def new_project():
     import uuid
     return {'id':str(uuid.uuid4()),'title':'','caption':'','tags':'','files':[],'destinations':list(PLATFORMS),'status':{},'links':{},'overrides':{}}

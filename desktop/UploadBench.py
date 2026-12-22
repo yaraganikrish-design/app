@@ -48,16 +48,16 @@ class App:
             self.data['projects'].pop(self.index);self.data['projects'] or self.data['projects'].append(new_project());self.index=0;self.tab='Compose';self.save();self.project_list();self.render()
     def render(self):
         for child in self.main.winfo_children():child.destroy()
-        self.open_widgets={};self.head.config(text={'Compose':'Create a post','Queue':'Publishing queue','Analytics':'Performance overview','Settings':'Workspace settings'}[self.tab]);self.sub.config(text={'Compose':'Prepare once. Open each destination with your prepared caption.','Queue':'The browser handles publication. Verify each post yourself.','Analytics':'Public snapshots where supported; other metrics are manually reported.','Settings':'Your projects and metrics are stored on this PC.'}[self.tab]);getattr(self,self.tab.lower())();self.canvas.yview_moveto(0)
+        self.open_widgets={};self.head.config(text={'Compose':'Create a post','Queue':'Publishing queue','Analytics':'Performance overview','Settings':'Workspace settings'}[self.tab]);self.sub.config(text={'Compose':'Create once, then keep publishing from one queue.','Queue':'Confirm each post once, then automatically open the next draft.','Analytics':'Public snapshots where supported; other metrics are manually reported.','Settings':'Your projects and metrics are stored on this PC.'}[self.tab]);getattr(self,self.tab.lower())();self.canvas.yview_moveto(0)
     def input(self,card,label,value,multi=False):
         self.label(card,label,10,MUTED,True).pack(fill='x',pady=(8,4));w=tk.Text(card,height=5,wrap='word',bg=BG,fg=TEXT,insertbackground=TEXT,font=('Segoe UI',11),relief='flat',padx=9,pady=8) if multi else tk.Entry(card,bg=BG,fg=TEXT,insertbackground=TEXT,font=('Segoe UI',11),relief='flat');w.pack(fill='x',ipady=5);w.insert('1.0' if multi else 0,value);return w
     def compose(self):
         p=self.p();a=self.card(self.main);a.pack(fill='x',pady=(0,12));self.label(a,'Post details',16,TEXT,True).pack(fill='x');self.open_widgets['title']=self.input(a,'PROJECT TITLE',p['title']);self.open_widgets['caption']=self.input(a,'SHARED CAPTION',p['caption'],True);self.open_widgets['tags']=self.input(a,'HASHTAGS · space or comma separated',p['tags']);
         self.label(a,'Hashtags become caption text; special platform metadata and @mentions are not automatically resolved.',10,MUTED).pack(fill='x',pady=7)
-        media=self.card(self.main);media.pack(fill='x',pady=(0,12));self.label(media,'Media files',16,TEXT,True).pack(fill='x');self.label(media,'Select once to keep files organized. Attach them yourself in the destination browser.',10,MUTED).pack(fill='x');[self.label(media,Path(f).name,11).pack(fill='x',pady=3) for f in p['files']];r=tk.Frame(media,bg=PANEL);r.pack(fill='x',pady=8);self.button(r,'Add files',self.pick,True).pack(side='left');self.button(r,'Clear selection',self.clear_files).pack(side='left',padx=8)
+        media=self.card(self.main);media.pack(fill='x',pady=(0,12));self.label(media,'Media files',16,TEXT,True).pack(fill='x');self.label(media,'Select once. Use the saved paths when a website asks for media.',10,MUTED).pack(fill='x');[self.label(media,Path(f).name,11).pack(fill='x',pady=3) for f in p['files']];r=tk.Frame(media,bg=PANEL);r.pack(fill='x',pady=8);self.button(r,'Add files',self.pick,True).pack(side='left');self.button(r,'Clear selection',self.clear_files).pack(side='left',padx=8)
         d=self.card(self.main);d.pack(fill='x',pady=(0,12));self.label(d,'Destinations',16,TEXT,True).pack(fill='x');self.open_widgets['dest']={};grid=tk.Frame(d,bg=PANEL);grid.pack(fill='x',pady=7)
         for i,n in enumerate(PLATFORMS):v=tk.BooleanVar(value=n in p['destinations']);self.open_widgets['dest'][n]=v;ttk.Checkbutton(grid,text=n,variable=v).grid(row=i//3,column=i%3,sticky='w',padx=9,pady=7);grid.columnconfigure(i%3,weight=1)
-        self.button(d,'Customize platform caption',self.custom).pack(fill='x');self.button(self.main,'Review queue',lambda:self.switch('Queue'),True).pack(fill='x',pady=6)
+        self.button(d,'Customize platform caption',self.custom).pack(fill='x');self.button(self.main,'Start publishing',self.start_publishing,True).pack(fill='x',pady=6)
     def pick(self):
         self.collect();files=filedialog.askopenfilenames(filetypes=[('Media','*.png *.jpg *.jpeg *.webp *.mp4 *.mov *.m4v'),('All files','*.*')]);self.p()['files']=list(dict.fromkeys(self.p()['files']+list(files)));self.save();self.render()
     def clear_files(self):self.collect();self.p()['files']=[];self.save();self.render()
@@ -70,23 +70,70 @@ class App:
                 else:p['overrides'].pop(n,None)
                 self.save();self.render()
     def delivery_caption(self,n):p=self.p();return caption(p['overrides'].get(n,p['caption']),p['tags'])
+    def copy_text(self,value):
+        if value:self.root.clipboard_clear();self.root.clipboard_append(value);self.root.update_idletasks()
+    def start_publishing(self):
+        self.switch('Queue')
+        p=self.p();n=next_destination(p)
+        if not pending_destination(p) and n:self.handoff(n)
+    def next_after(self,n,confirmed):
+        p=self.p()
+        if p['status'].get(n)!='handoff':return
+        p['status'][n]='confirmed' if confirmed else 'deferred'
+        self.save()
+        self.render()
+        if not pending_destination(p):
+            nxt=next_destination(p)
+            if nxt:self.handoff(nxt)
+    def meta_handoff(self):
+        p=self.p()
+        if not can_group_meta(p):return
+        if not self.delivery_caption('Instagram') and not p['files']:
+            messagebox.showinfo('Add content','Add a caption or media first.');return
+        self.copy_text(self.delivery_caption('Instagram'))
+        if webbrowser.open('https://business.facebook.com/'):
+            for n in ('Instagram','Facebook'):p['status'][n]='handoff'
+            self.save();self.statusvar.set('Meta opened · select both connected accounts and verify each post');self.render()
+        else:messagebox.showerror('Browser','Could not open the default browser.')
+    def copy_paths(self):
+        value=media_path_text(self.p()['files'])
+        if value:self.copy_text(value);self.statusvar.set('File paths copied · paste into the browser file chooser')
+        else:messagebox.showinfo('Media missing','Select the media again.')
+
     def handoff(self,n):
         p=self.p();
         if p['status'].get(n)=='confirmed':messagebox.showinfo('Already confirmed','Reset local confirmation before another handoff.');return
         c=self.delivery_caption(n)
         if not c and not p['files']:messagebox.showinfo('Add content','Add a caption or media first.');return
-        if c:self.root.clipboard_clear();self.root.clipboard_append(c);self.root.update_idletasks()
-        if webbrowser.open(PLATFORMS[n][0]):p['status'][n]='handoff';self.save();self.statusvar.set(n+' opened · caption copied if available · publication unverified');self.render()
+        if c:self.copy_text(c)
+        if webbrowser.open(destination_url(n,c)):p['status'][n]='handoff';self.save();self.statusvar.set(n+' opened · caption copied if available · publication unverified');self.render()
         else:messagebox.showerror('Browser','Could not open the default browser.')
     def queue(self):
-        p=self.p();selected=[n for n in PLATFORMS if n in p['destinations']];done=sum(p['status'].get(n)=='confirmed' for n in selected);a=self.card(self.main);a.pack(fill='x',pady=(0,12));self.label(a,f'{done} / {len(selected)} manually confirmed',18,GREEN,True).pack(fill='x');n=next_destination(p);
-        self.button(a,'Copy caption & open '+n if n else 'All selected destinations opened',lambda n=n:self.handoff(n) if n else None,True).pack(fill='x',pady=9)
-        if p['files']:self.button(a,'Open first media folder',lambda:os.startfile(str(Path(p['files'][0]).parent)) if os.name=='nt' and Path(p['files'][0]).exists() else messagebox.showinfo('Media folder',str(Path(p['files'][0]).parent))).pack(fill='x')
+        p=self.p();selected=[n for n in PLATFORMS if n in p['destinations']]
+        done=sum(p['status'].get(n)=='confirmed' for n in selected)
+        a=self.card(self.main);a.pack(fill='x',pady=(0,12))
+        self.label(a,f'{done} / {len(selected)} published · user verified',18,GREEN,True).pack(fill='x')
+        pending=pending_destination(p);n=next_destination(p)
+        if pending:
+            self.label(a,'Currently reviewing: '+pending,20,TEXT,True).pack(fill='x',pady=(10,4))
+            self.label(a,'Only confirm if you verified the post. The next draft will open immediately.',10,MUTED).pack(fill='x')
+            self.button(a,'Published · Continue',lambda:self.next_after(pending,True),True).pack(fill='x',pady=8)
+            r=tk.Frame(a,bg=PANEL);r.pack(fill='x')
+            self.button(r,'Reopen '+pending,lambda:self.handoff(pending)).pack(side='left')
+            self.button(r,'Not published · do later',lambda:self.next_after(pending,False)).pack(side='left',padx=6)
+        elif n:self.button(a,'Open '+n,lambda:self.handoff(n),True).pack(fill='x',pady=9)
+        else:self.label(a,'All selected drafts reviewed. Deferred posts can be reopened below.',11,MUTED).pack(fill='x',pady=8)
+        if can_group_meta(p) and not pending:
+            self.button(a,'Facebook + Instagram in Meta Business Suite',self.meta_handoff).pack(fill='x',pady=6)
+            self.label(a,'For connected Facebook Pages and Instagram accounts. Select both inside Meta; verify both separately.',10,MUTED).pack(fill='x')
+        if p['files']:
+            self.button(a,'Copy saved media paths',self.copy_paths).pack(fill='x',pady=(8,3))
+            self.label(a,'Paste paths in the browser file chooser (replaces clipboard caption; use Copy caption below to restore it).',10,MUTED).pack(fill='x')
         for n in selected:
-            q=self.card(self.main);q.pack(fill='x',pady=(0,10));self.label(q,n,16,TEXT,True).pack(fill='x');state=p['status'].get(n,'draft');self.label(q,{'draft':'Not opened','handoff':'Opened · unverified','confirmed':'Confirmed by you'}[state],10,GREEN if state=='confirmed' else MUTED).pack(fill='x');self.label(q,self.delivery_caption(n)[:260] or 'No caption',10,MUTED).pack(fill='x',pady=5);r=tk.Frame(q,bg=PANEL);r.pack(fill='x');
-            if state!='confirmed':self.button(r,'Copy & open',lambda n=n:self.handoff(n)).pack(side='left');
-            if state=='handoff':self.button(r,'I verified publication',lambda n=n:self.confirm(n),True).pack(side='left',padx=8)
-            if state=='confirmed':self.button(r,'Reset confirmation',lambda n=n:self.reset(n)).pack(side='left');self.label(q,p['links'].get(n,''),10,MUTED).pack(fill='x')
+            q=self.card(self.main);q.pack(fill='x',pady=(0,10));self.label(q,n,16,TEXT,True).pack(fill='x');state=p['status'].get(n,'draft');self.label(q,{'draft':'Not opened','handoff':'Opened · unverified','confirmed':'Confirmed by you','deferred':'Not published · deferred'}.get(state,'Unknown status'),10,GREEN if state=='confirmed' else MUTED).pack(fill='x');self.label(q,self.delivery_caption(n)[:260] or 'No caption',10,MUTED).pack(fill='x',pady=5);r=tk.Frame(q,bg=PANEL);r.pack(fill='x');
+            if state!='confirmed':self.button(r,'Copy & open',lambda n=n:self.handoff(n)).pack(side='left');self.button(r,'Copy caption',lambda n=n:self.copy_text(self.delivery_caption(n))).pack(side='left',padx=4);
+            if state=='handoff':self.button(r,'Record link & confirm',lambda n=n:self.confirm(n),True).pack(side='left',padx=8)
+            if state=='confirmed':self.button(r,'Add post link',lambda n=n:self.add_link(n)).pack(side='left');self.button(r,'Reset confirmation',lambda n=n:self.reset(n)).pack(side='left',padx=5);self.label(q,p['links'].get(n,''),10,MUTED).pack(fill='x')
     def confirm(self,n):
         if not messagebox.askyesno('Verify post','Have you checked your actual published post in the intended account?'):return
         link=simpledialog.askstring('Published post','Paste optional HTTPS link for analytics.')
@@ -94,6 +141,14 @@ class App:
         try:
             if link.strip():self.p()['links'][n]=validate_link(link)
             self.p()['status'][n]='confirmed';self.save();self.render()
+        except ValueError as e:messagebox.showerror('Invalid link',str(e))
+    def add_link(self,n):
+        link=simpledialog.askstring('Published post link','Paste the post URL for analytics.',initialvalue=self.p()['links'].get(n,''))
+        if link is None:return
+        try:
+            if link.strip():self.p()['links'][n]=validate_link(link)
+            else:self.p()['links'].pop(n,None)
+            self.save();self.render()
         except ValueError as e:messagebox.showerror('Invalid link',str(e))
     def reset(self,n):
         if messagebox.askyesno('Reset local status','This does not delete any published post. Continue?'):self.p()['status'].pop(n,None);self.p()['links'].pop(n,None);self.save();self.render()
@@ -137,7 +192,7 @@ class App:
             h=['platform','post_id','views','likes','comments','shares','source'];w=csv.DictWriter(f,fieldnames=h);w.writeheader();[w.writerow({k:safe(m.get(k)) for k in h}) for m in self.data['metrics']]
         self.statusvar.set('Metrics exported locally')
     def settings(self):
-        a=self.card(self.main);a.pack(fill='x');self.label(a,'Local & free',18,TEXT,True).pack(fill='x');self.label(a,'No app backend, subscription, social account password or paid API. Public metric lookups send only the chosen post reference directly to the supported platform. The browser handles posting and sign-in. This test build is not an official platform app.',11,MUTED).pack(fill='x',pady=9);self.label(a,str(self.path),10,MUTED).pack(fill='x')
+        a=self.card(self.main);a.pack(fill='x');self.label(a,'Local & free',18,TEXT,True).pack(fill='x');self.label(a,'No app backend, subscription, social account password or paid API. Public metric lookups send only the chosen post reference directly to the supported platform. The browser handles posting and sign-in. Supported composer links receive the prepared caption in their URL when explicitly opened; do not place secrets in captions. This test build is not an official platform app.',11,MUTED).pack(fill='x',pady=9);self.label(a,str(self.path),10,MUTED).pack(fill='x')
     def close(self):self.collect();self.save();self.root.destroy()
 if __name__=='__main__':
     root=tk.Tk();app=App(root)

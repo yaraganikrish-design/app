@@ -5,6 +5,25 @@ class Tests(unittest.TestCase):
     def test_caption(self):self.assertEqual(caption('Hi #ai','AI creator'),'Hi #ai\n\n#creator')
     def test_next(self):
         p=new_project();p['status']['YouTube']='handoff';self.assertEqual(next_destination(p),'Instagram');self.assertEqual(len(p['destinations']),9)
+    def test_fast_queue(self):
+        p=new_project();p['status']['YouTube']='handoff'
+        self.assertEqual(pending_destination(p),'YouTube')
+        p['status']['YouTube']='deferred'
+        self.assertIsNone(pending_destination(p));self.assertEqual(next_destination(p),'Instagram')
+    def test_composer_prefill(self):
+        for n,host in [('X','twitter.com'),('Bluesky','bsky.app'),('Threads','www.threads.com')]:
+            u=urllib.parse.urlsplit(destination_url(n,'hello #tag & 世界'))
+            self.assertEqual(u.hostname,host);self.assertEqual(urllib.parse.parse_qs(u.query)['text'],['hello #tag & 世界'])
+        self.assertEqual(destination_url('Instagram','a'),PLATFORMS['Instagram'][0])
+        self.assertEqual(destination_url('X','界'*300),PLATFORMS['X'][0])
+    def test_meta(self):
+        p=new_project();self.assertTrue(can_group_meta(p))
+        p['overrides']['Instagram']='different';self.assertFalse(can_group_meta(p))
+        p['overrides'].clear();p['status']['Facebook']='confirmed';self.assertFalse(can_group_meta(p))
+    def test_media_paths(self):
+        with tempfile.TemporaryDirectory() as d:
+            f=pathlib.Path(d)/'hello x.mp4';f.write_bytes(b'x')
+            self.assertEqual(media_path_text([str(f),str(f)+'missing']),'"'+str(f.resolve())+'"')
     def test_blue(self):
         def fetch(url):
             if 'getProfile' in url:return {'did':'did:plc:123abc'}

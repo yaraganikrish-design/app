@@ -16,25 +16,25 @@ final class Workspace {
         long created=System.currentTimeMillis(), scheduled=0L;
         ArrayList<Media> media=new ArrayList<>();
         LinkedHashSet<String> destinations=new LinkedHashSet<>(Arrays.asList("YouTube","Instagram"));
-        Map<String,String> overrides=new HashMap<>(), status=new HashMap<>(), links=new HashMap<>();
+        Map<String,String> overrides=new HashMap<>(), status=new HashMap<>(), links=new HashMap<>(), errors=new HashMap<>();
         Post(){}
         Post(JSONObject x){
             id=x.optString("id",id);title=x.optString("title");caption=x.optString("caption");tags=x.optString("tags","");created=x.optLong("created",created);scheduled=x.optLong("scheduled",0);
             JSONArray m=x.optJSONArray("media");if(m!=null)for(int i=0;i<m.length();i++){JSONObject v=m.optJSONObject(i);if(v!=null)media.add(new Media(v));}
             JSONArray d=x.optJSONArray("destinations");if(d!=null){destinations.clear();for(int i=0;i<d.length();i++){String v=d.optString(i);if(Arrays.asList(PLATFORMS).contains(v))destinations.add(v);}}
-            readMap(x.optJSONObject("overrides"),overrides);readMap(x.optJSONObject("status"),status);readMap(x.optJSONObject("links"),links);
+            readMap(x.optJSONObject("overrides"),overrides);readMap(x.optJSONObject("status"),status);readMap(x.optJSONObject("links"),links);readMap(x.optJSONObject("errors"),errors);
         }
         JSONObject json(){
             JSONArray m=new JSONArray();for(Media v:media)m.put(v.json());
-            return object("id",id,"title",title,"caption",caption,"tags",tags,"created",created,"scheduled",scheduled,"media",m,"destinations",new JSONArray(destinations),"overrides",new JSONObject(overrides),"status",new JSONObject(status),"links",new JSONObject(links));
+            return object("id",id,"title",title,"caption",caption,"tags",tags,"created",created,"scheduled",scheduled,"media",m,"destinations",new JSONArray(destinations),"overrides",new JSONObject(overrides),"status",new JSONObject(status),"links",new JSONObject(links),"errors",new JSONObject(errors));
         }
         String baseCaption(String platform){return overrides.getOrDefault(platform,caption);}
         String caption(String platform){return PostText.compose(baseCaption(platform),tags);}
         String state(String p){return status.getOrDefault(p,DRAFT);}
-        int confirmed(){int count=0;for(String p:destinations)if(CONFIRMED.equals(state(p)))count++;return count;}
+        int confirmed(){int count=0;for(String p:destinations)if(QueuePolicy.completed(state(p)))count++;return count;}
         boolean hasConfirmed(){return confirmed()>0;}
         boolean hasAttempt(){return !status.isEmpty();}
-        void reset(String p){status.remove(p);links.remove(p);}
+        void reset(String p){status.remove(p);links.remove(p);errors.remove(p);}
     }
     private static Metric metricFrom(JSONObject x){
         return new Metric(x.optString("platform"),x.optString("post"),x.optString("source","Manual"),x.optLong("time",0),number(x,"views"),number(x,"likes"),number(x,"comments"),number(x,"shares"));

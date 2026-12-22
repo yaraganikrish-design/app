@@ -51,14 +51,14 @@ jobs:
       - name: Verify APK signature
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk
-          cp app/build/outputs/apk/debug/app-debug.apk UploadBench-0.5.0-test.apk
-          sha256sum UploadBench-0.5.0-test.apk > UploadBench-0.5.0-test.apk.sha256
+          cp app/build/outputs/apk/debug/app-debug.apk UploadBench-0.6.0-test.apk
+          sha256sum UploadBench-0.6.0-test.apk > UploadBench-0.6.0-test.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: UploadBench-0.5.0-test
+          name: UploadBench-0.6.0-test
           path: |
-            UploadBench-0.5.0-test.apk
-            UploadBench-0.5.0-test.apk.sha256
+            UploadBench-0.6.0-test.apk
+            UploadBench-0.6.0-test.apk.sha256
           retention-days: 5
 
       - name: Emulator boot and app navigation smoke test
@@ -79,5 +79,5 @@ jobs:
           timeout 240 adb wait-for-device
           timeout 240 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == "1" ]]; do sleep 4; done'
           adb shell input keyevent 82
-          adb install UploadBench-0.5.0-test.apk
+          adb install UploadBench-0.6.0-test.apk
           python scripts/android-smoke.py

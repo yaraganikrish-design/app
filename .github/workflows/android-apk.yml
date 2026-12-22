@@ -1,0 +1,45 @@
+name: Build UploadBench Android test APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "tests/**"
+      - "scripts/**"
+      - "*.gradle"
+      - ".github/workflows/android-apk.yml"
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+          cache-disabled: true
+      - name: Install Android platform
+        run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+      - name: Run deterministic tests
+        run: bash scripts/test-logic.sh
+      - name: Compile and lint Android
+        run: gradle --no-daemon :app:assembleDebug :app:lintDebug
+      - name: Verify APK signature
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk UploadBench-0.3.0-test.apk
+          sha256sum UploadBench-0.3.0-test.apk > UploadBench-0.3.0-test.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UploadBench-0.3.0-test
+          path: |
+            UploadBench-0.3.0-test.apk
+            UploadBench-0.3.0-test.apk.sha256
+          retention-days: 5

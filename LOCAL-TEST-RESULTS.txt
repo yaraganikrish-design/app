@@ -1,0 +1,12 @@
+PASS: five queue-state transition checks.
+PASS: 14 release logic assertions: honest queue states, CSV import/export, null metrics and rejection cases.
+PASS (routing policy only): YouTube
+PASS (routing policy only): Instagram
+PASS (routing policy only): Facebook
+PASS (routing policy only): X
+PASS (routing policy only): LinkedIn
+PASS (routing policy only): Bluesky
+PASS (routing policy only): Mastodon
+PASS (routing policy only): Threads
+PASS (routing policy only): Pinterest
+PASS: 60 platform routing assertions. Live receiving-app tests are not included.

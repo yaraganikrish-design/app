@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-  <!-- Deliberately NO INTERNET, AccessibilityService or broad storage permission. -->
+  <!-- Internet only for explicitly requested direct public metrics; no accessibility or broad storage. -->
+  <uses-permission android:name="android.permission.INTERNET"/>
   <queries>
     <package android:name="com.google.android.youtube"/>
     <package android:name="com.instagram.android"/>
@@ -11,7 +12,7 @@
     <package android:name="com.instagram.barcelona"/>
     <package android:name="com.pinterest"/>
   </queries>
-  <application android:label="UploadBench" android:allowBackup="false"
+  <application android:label="UploadBench" android:allowBackup="false" android:usesCleartextTraffic="false"
     android:supportsRtl="true" android:icon="@drawable/ic_launcher" android:theme="@style/UploadBenchTheme">
     <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
       <intent-filter>

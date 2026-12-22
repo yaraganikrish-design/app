@@ -1,0 +1,7 @@
+package com.uploadbench.mobile;
+import java.util.*;
+public class UpgradeLogicTest {
+    static int checks=0;static void check(boolean b){checks++;if(!b)throw new AssertionError("upgrade test "+checks);}
+    static void reject(String u){try{PublicMetricRoute.parse(u);throw new AssertionError("accepted bad link");}catch(IllegalArgumentException expected){checks++;}}
+    public static void main(String[] args){check(PostText.tags("AI, #Creator #ai தமிழ்").equals(List.of("#AI","#Creator","#தமிழ்")));check(PostText.compose("Caption #AI","creator AI").equals("Caption #AI\n\n#creator"));check(PostText.compose("","#One #two").equals("#One #two"));check(PostText.next(List.of("YouTube","Instagram"),Map.of("YouTube",QueuePolicy.SHARED)).equals("Instagram"));check(PostText.next(List.of("Instagram"),Map.of("Instagram",QueuePolicy.CONFIRMED))==null);PublicMetricRoute p=PublicMetricRoute.parse("https://bsky.app/profile/example.bsky.social/post/abc");check(p.platform.equals("Bluesky"));check(p.postsUrl("did:plc:abc").contains("public.api.bsky.app/xrpc/app.bsky.feed.getPosts?uris="));check(PublicMetricRoute.parse("https://mastodon.social/@user/123").mastodonUrl().equals("https://mastodon.social/api/v1/statuses/123"));reject("http://mastodon.social/@u/123");reject("https://mastodon.social.evil.com/@u/123");reject("https://localhost/@u/123");reject("https://u@bsky.app/profile/x/post/z");reject("https://bsky.app:8080/profile/x/post/z");System.out.println("PASS: "+checks+" upgrade tests (hashtags, queue, public metrics URL validation)");}
+}

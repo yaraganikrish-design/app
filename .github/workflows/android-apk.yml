@@ -51,12 +51,33 @@ jobs:
       - name: Verify APK signature
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk
-          cp app/build/outputs/apk/debug/app-debug.apk UploadBench-0.3.0-test.apk
-          sha256sum UploadBench-0.3.0-test.apk > UploadBench-0.3.0-test.apk.sha256
+          cp app/build/outputs/apk/debug/app-debug.apk UploadBench-0.4.0-test.apk
+          sha256sum UploadBench-0.4.0-test.apk > UploadBench-0.4.0-test.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: UploadBench-0.3.0-test
+          name: UploadBench-0.4.0-test
           path: |
-            UploadBench-0.3.0-test.apk
-            UploadBench-0.3.0-test.apk.sha256
+            UploadBench-0.4.0-test.apk
+            UploadBench-0.4.0-test.apk.sha256
           retention-days: 5
+
+      - name: Emulator boot and app navigation smoke test
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          if [[ ! -e /dev/kvm ]]; then
+            echo "::warning::KVM unavailable; real Android emulator test not verified."
+            exit 0
+          fi
+          sudo chmod a+rw /dev/kvm
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n uploadbench_ci -k 'system-images;android-35;google_apis;x86_64' --force
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          emulator -avd uploadbench_ci -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          EMU_PID=$!
+          trap 'kill "$EMU_PID" 2>/dev/null || true' EXIT
+          timeout 240 adb wait-for-device
+          timeout 240 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == "1" ]]; do sleep 4; done'
+          adb shell input keyevent 82
+          adb install UploadBench-0.4.0-test.apk
+          python scripts/android-smoke.py

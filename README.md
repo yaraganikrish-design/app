@@ -1,5 +1,9 @@
-# UploadBench Android v0.3.0
+# UploadBench 0.4 — local-first creator workstation
 
-Native Android creator workspace. Free to use, no backend or paid APIs. Includes local publishing queue and native share handoffs; publication and analytics are not automatically verified. Test APK only, not production-ready.
+Windows desktop first, Android mobile second. No developer-operated backend, paid API, ads, subscription, credential collection, or companion computer. Build/test applications, not store releases.
 
-See ANDROID-TEST-BUILD.md for build and device test instructions. Android GitHub Actions builds are triggered on relevant source pushes or manually.
+Prepare projects and files once, normalize hashtags, customize captions, and use the guided next destination. Windows opens the official browser destination and copies your caption; users attach files and finish publication. Android shares selected media and text with the installed app when compatible. Opening a destination is never treated as publication. Tags are caption text, not special native tag/mention fields. Local manual confirmations and reported metrics remain available.
+
+Public snapshots: the user can paste a public bsky.app post or mastodon.social status link and refresh public engagement counts. HTTPS requests go directly to the official public API; no credential needed; counts can lag and views are not supplied. Mastodon instance support intentionally limited to mastodon.social for the first validated implementation. Other seven platforms have official dashboard/platform links and manual metrics; no universal automatic posting or live private analytics. See `PLATFORM-ROUTES.md` for research and constraints.
+
+Windows: `python desktop/UploadBench.py` (Python 3.12 with Tkinter). GitHub Windows workflow packages a standalone EXE and smoke-tests it. Android: compile with SDK 36 and Gradle 8.11.1 / AGP 8.10.1; GitHub Actions verifies debug APK and runs local tests. No actual social account should be created or connected as part of unattended tests. User must complete real receiving-app and publication checks. Unsigned Windows executable may show standard reputation warning; use trusted build only. Android debug signature is for test installation, not store distribution.

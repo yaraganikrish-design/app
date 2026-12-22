@@ -1,12 +1,1 @@
-PASS: five queue-state transition checks.
-PASS: 14 release logic assertions: honest queue states, CSV import/export, null metrics and rejection cases.
-PASS (routing policy only): YouTube
-PASS (routing policy only): Instagram
-PASS (routing policy only): Facebook
-PASS (routing policy only): X
-PASS (routing policy only): LinkedIn
-PASS (routing policy only): Bluesky
-PASS (routing policy only): Mastodon
-PASS (routing policy only): Threads
-PASS (routing policy only): Pinterest
-PASS: 60 platform routing assertions. Live receiving-app tests are not included.
+UploadBench 0.4 local checks: 92 Java assertions (queue, CSV, platform routes, hashtags, public link validation); 8 Python unit tests (caption, queue, storage, security checks and mocked public metrics). Desktop GUI and Android compiled/device smoke are separately verified by GitHub Actions. No live social publishing tests performed.

@@ -28,6 +28,8 @@ public class MainActivity extends Activity {
     private boolean storageError=false;
     private final java.util.concurrent.ExecutorService thumbnails=java.util.concurrent.Executors.newFixedThreadPool(2);
     private String pendingExport="";
+    private boolean metricBusy=false;
+    private final java.util.concurrent.ExecutorService metricWorker=java.util.concurrent.Executors.newSingleThreadExecutor();
     @Override public void onCreate(Bundle b){
         super.onCreate(b);if(android.os.Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
         prefs=getSharedPreferences("uploadbench_v2",MODE_PRIVATE);
@@ -88,7 +90,7 @@ public class MainActivity extends Activity {
         gap(media,7);button(media,"Add photos or videos",true,()->changeMedia(p,()->pick(p)));attach(media);
         LinearLayout fields=card();fields.addView(text("Post details",17,TEXT,true));gap(fields,10);if(p.hasAttempt()){fields.addView(text("Edits here do not modify posts already published. Reset a confirmation explicitly before another share.",12,AMBER,false));gap(fields,8);}
         fields.addView(text("Title",12,MUTED,false));gap(fields,5);edit(fields,"Give your post a name",p.title,1,s->{p.title=s;save();});gap(fields,12);
-        fields.addView(text("Shared caption",12,MUTED,false));gap(fields,5);edit(fields,"Write the caption once",p.caption,4,s->{p.caption=s;save();});attach(fields);
+        fields.addView(text("Shared caption",12,MUTED,false));gap(fields,5);edit(fields,"Write the caption once",p.caption,4,s->{p.caption=s;save();});gap(fields,12);fields.addView(text("Hashtags",12,MUTED,false));gap(fields,5);edit(fields,"creator, app, design",p.tags,2,s->{p.tags=s;save();});gap(fields,6);fields.addView(text("Added once to every caption. Platform-specific tags or mentions may require manual setup.",12,MUTED,false));attach(fields);
         LinearLayout d=card();d.addView(text("Destinations",19,TEXT,true));gap(d,4);d.addView(text("Choose apps to include. Availability is checked on your phone.",12,MUTED,false));gap(d,12);
         two(d,"Select all",()->{p.destinations.addAll(Arrays.asList(Workspace.PLATFORMS));save();render();},"Clear selection",()->{p.destinations.clear();save();render();});gap(d,9);
         for(String name:Workspace.PLATFORMS){PlatformRoute.Platform platform=PlatformRoute.get(name);LinearLayout line=row();line.setPadding(0,dp(4),0,dp(4));line.addView(platformMark(platform));LinearLayout labels=col();labels.setPadding(dp(10),0,0,0);labels.addView(text(name,15,TEXT,true));labels.addView(text(installed(platform)?"App installed":"Check on device / not installed",11,MUTED,false));line.addView(labels,new LinearLayout.LayoutParams(0,-2,1));CheckBox c=new CheckBox(this);c.setButtonTintList(ColorStateList.valueOf(ACCENT));c.setChecked(p.destinations.contains(name));c.setContentDescription("Include "+name);c.setMinHeight(dp(48));c.setOnCheckedChangeListener((v,on)->{if(on)p.destinations.add(name);else p.destinations.remove(name);save();});line.setOnClickListener(v->c.setChecked(!c.isChecked()));line.addView(c);d.addView(line);}
@@ -110,8 +112,8 @@ public class MainActivity extends Activity {
         String[] list=p.destinations.toArray(new String[0]);new AlertDialog.Builder(this).setTitle("Customize for").setItems(list,(d,i)->caption(p,list[i])).show();
     }
     private void caption(Workspace.Post p,String dest){
-        EditText field=new EditText(this);field.setText(p.caption(dest));field.setMinLines(3);
-        new AlertDialog.Builder(this).setTitle(dest+" caption").setView(field).setNegativeButton("Cancel",null).setNeutralButton("Use shared",(d,v)->{p.overrides.remove(dest);save();}).setPositiveButton("Save",(d,v)->{p.overrides.put(dest,field.getText().toString());save();}).show();
+        EditText field=new EditText(this);field.setText(p.baseCaption(dest));field.setMinLines(3);
+        new AlertDialog.Builder(this).setTitle(dest+" caption").setView(field).setNegativeButton("Cancel",null).setNeutralButton("Use shared",(d,v)->{p.overrides.remove(dest);save();render();}).setPositiveButton("Save",(d,v)->{p.overrides.put(dest,field.getText().toString());save();render();}).show();
     }
     private void schedule(Workspace.Post p){Calendar c=Calendar.getInstance();if(p.scheduled>0)c.setTimeInMillis(p.scheduled);new DatePickerDialog(this,(d,y,m,day)->{c.set(y,m,day);new TimePickerDialog(this,(t,h,min)->{c.set(Calendar.HOUR_OF_DAY,h);c.set(Calendar.MINUTE,min);c.set(Calendar.SECOND,0);c.set(Calendar.MILLISECOND,0);p.scheduled=c.getTimeInMillis();save();render();},c.get(Calendar.HOUR_OF_DAY),c.get(Calendar.MINUTE),true).show();},c.get(Calendar.YEAR),c.get(Calendar.MONTH),c.get(Calendar.DAY_OF_MONTH)).show();}
     private void projects(){
@@ -124,11 +126,12 @@ public class MainActivity extends Activity {
             gap(c,8);two(c,"Duplicate",()->duplicate(p),"Delete local",()->deletePost(p));attach(c);
         }
     }
-    private void duplicate(Workspace.Post p){Workspace.Post n=w.create();n.title=title(p)+" copy";n.caption=p.caption;n.media.addAll(p.media);n.destinations.clear();n.destinations.addAll(p.destinations);n.overrides.putAll(p.overrides);save();render();toast("Project duplicated without publication confirmations.");}
+    private void duplicate(Workspace.Post p){Workspace.Post n=w.create();n.title=title(p)+" copy";n.caption=p.caption;n.tags=p.tags;n.media.addAll(p.media);n.destinations.clear();n.destinations.addAll(p.destinations);n.overrides.putAll(p.overrides);save();render();toast("Project duplicated without publication confirmations.");}
     private void deletePost(Workspace.Post p){new AlertDialog.Builder(this).setTitle("Delete local project?").setMessage("This removes the draft and its local history. Your original media and published posts remain unchanged.").setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,v)->{w.posts.remove(p);for(Workspace.Media m:p.media)releaseIfUnused(m.uri);if(w.posts.isEmpty())w.create();else if(w.current()==null)w.active=w.posts.get(0).id;save();render();}).show();}
     private void queue(){
         Workspace.Post p=current();head("Publishing queue",title(p)+" · "+p.confirmed()+"/"+p.destinations.size()+" confirmed by you");
         if(!p.destinations.isEmpty()){LinearLayout progress=card();progress.addView(text("Publishing progress",16,TEXT,true));gap(progress,8);ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setMax(p.destinations.size());bar.setProgress(p.confirmed());bar.setProgressTintList(ColorStateList.valueOf(GREEN));bar.setProgressBackgroundTintList(ColorStateList.valueOf(EDGE));progress.addView(bar,new LinearLayout.LayoutParams(-1,dp(10)));gap(progress,8);progress.addView(text(p.confirmed()+" of "+p.destinations.size()+" manually confirmed",13,MUTED,false));attach(progress);}
+        String next=PostText.next(p.destinations,p.status);if(next!=null){LinearLayout fast=card();fast.addView(text("Next up · "+next,20,TEXT,true));gap(fast,6);fast.addView(text("Copy the prepared caption and open the next destination. Confirm publication when you return.",12,MUTED,false));gap(fast,10);button(fast,"Copy & share next",true,()->{copy(p,next);share(p,next);});attach(fast);}
         if(p.destinations.isEmpty()){LinearLayout c=card();c.addView(text("Choose destinations in Composer.",14,MUTED,false));attach(c);}
         if(p.scheduled>0){LinearLayout c=card();c.addView(text("Planned: "+date(p.scheduled),14,TEXT,true));c.addView(text(p.scheduled<System.currentTimeMillis()?"Planned time has passed. Review before sharing.":"Local plan. No background auto-publish.",12,AMBER,false));attach(c);}
         for(String dest:Workspace.PLATFORMS){
@@ -180,15 +183,18 @@ public class MainActivity extends Activity {
         }).show();
     }
     private void analytics(){
-        head("Analytics","Record real reported metrics. Unknown values stay blank.");
-        LinearLayout a=card();a.addView(text(w.metrics.size()+" tracked posts",22,TEXT,true));gap(a,3);a.addView(text("Manual entries and normalized CSV imports, not live platform data. Do not treat combined views as unique reach.",12,MUTED,false));
-        gap(a,12);button(a,"Add reported metrics",true,this::manualMetric);gap(a,8);two(a,"Import CSV",this::importCsv,"Export CSV",()->exportCsv(MetricsCsv.export(w.metrics),"uploadbench-analytics.csv"));gap(a,8);button(a,"Download CSV template",false,()->exportCsv("platform,post_id,views,likes,comments,shares,source\n","uploadbench-template.csv"));attach(a);
+        head("Analytics","Public API snapshots and reported creator metrics.");
+        LinearLayout a=card();a.addView(text(w.metrics.size()+" tracked posts",22,TEXT,true));gap(a,3);a.addView(text("Refresh public Bluesky and mastodon.social posts directly. Other platforms use manual entries and CSV imports. Views unavailable from public APIs stay blank.",12,MUTED,false));
+        gap(a,12);button(a,"Refresh public post",true,()->publicMetricDialog(""));gap(a,8);button(a,"Add reported metrics",false,this::manualMetric);gap(a,8);two(a,"Import CSV",this::importCsv,"Export CSV",()->exportCsv(MetricsCsv.export(w.metrics),"uploadbench-analytics.csv"));gap(a,8);button(a,"Download CSV template",false,()->exportCsv("platform,post_id,views,likes,comments,shares,source\n","uploadbench-template.csv"));attach(a);
         for(Metric m:new ArrayList<>(w.metrics)){
             LinearLayout c=card();c.addView(text(m.platform,17,TEXT,true));c.addView(text(m.post+" · "+m.source,12,MUTED,false));gap(c,8);
-            c.addView(text("Views "+num(m.views)+"     Likes "+num(m.likes)+"\nComments "+num(m.comments)+"     Shares "+num(m.shares),14,TEXT,false));gap(c,6);c.addView(text("Recorded "+date(m.time),11,MUTED,false));gap(c,10);button(c,"Remove local metric",false,()->{w.metrics.remove(m);save();render();});attach(c);
+            c.addView(text("Views "+num(m.views)+"     Likes "+num(m.likes)+"\nComments "+num(m.comments)+"     "+(m.source.equals("Public API snapshot")?(m.platform.equals("Bluesky")?"Reposts ":"Boosts "):"Shares ")+num(m.shares),14,TEXT,false));gap(c,6);c.addView(text("Recorded "+date(m.time),11,MUTED,false));gap(c,10);if(m.source.equals("Public API snapshot")){button(c,"Refresh counts",true,()->refreshPublic(m.post));gap(c,8);}button(c,"Remove local metric",false,()->{w.metrics.remove(m);save();render();});attach(c);
         }
-        if(w.metrics.isEmpty())content.addView(text("No metrics yet. Add real values from a creator dashboard.",13,MUTED,false));
+        if(w.metrics.isEmpty())content.addView(text("No metrics yet. Refresh a public post or add real values from a creator dashboard.",13,MUTED,false));
+        gap(content,12);LinearLayout dashboards=card();dashboards.addView(text("Official dashboards / platform pages",16,TEXT,true));gap(dashboards,8);String[] urls={"https://studio.youtube.com/","https://www.instagram.com/","https://business.facebook.com/","https://x.com/","https://www.linkedin.com/feed/","https://bsky.app/","https://mastodon.social/","https://www.threads.com/","https://analytics.pinterest.com/"};for(int i=0;i<Workspace.PLATFORMS.length;i++){String n=Workspace.PLATFORMS[i],url=urls[i];button(dashboards,"Open "+n,false,()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(ActivityNotFoundException ex){toast("Browser unavailable.");}});gap(dashboards,7);}attach(dashboards);
     }
+    private void publicMetricDialog(String initial){if(metricBusy){toast("Refresh already running.");return;}EditText e=new EditText(this);e.setHint("https://bsky.app/profile/…/post/…");e.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);e.setText(initial);new AlertDialog.Builder(this).setTitle("Public post link").setMessage("Bluesky or mastodon.social only. Your phone requests engagement counts directly. Cached values may lag; views are unavailable.").setView(e).setNegativeButton("Cancel",null).setPositiveButton("Refresh",(d,v)->refreshPublic(e.getText().toString())).show();}
+    private void refreshPublic(String link){if(metricBusy){toast("Refresh already running.");return;}try{PublicMetricRoute.parse(link);}catch(IllegalArgumentException e){toast(e.getMessage());return;}metricBusy=true;toast("Refreshing public counts…");metricWorker.execute(()->{try{Metric m=PublicMetrics.refresh(link);runOnUiThread(()->{metricBusy=false;if(isDestroyed())return;w.mergeMetrics(Collections.singletonList(m));save();render();toast("Public counts refreshed.");});}catch(Exception e){runOnUiThread(()->{metricBusy=false;if(!isDestroyed())toast("Public refresh unavailable. Check the link or try later.");});}});}
     private void manualMetric(){
         LinearLayout fields=col();fields.setPadding(dp(18),dp(5),dp(18),dp(5));EditText[] es=new EditText[6];
         String[] hints={"Platform","Post ID / link","Views (optional)","Likes (optional)","Comments (optional)","Shares (optional)"};
@@ -206,7 +212,7 @@ public class MainActivity extends Activity {
     private void settings(){
         head("Settings","Your workspace belongs to you.");
         LinearLayout c=card();c.addView(text("Free for creators",19,TEXT,true));gap(c,8);c.addView(text("No ads, subscriptions, premium feature gates, paid API or developer-operated cloud. Optional support can be added after store payment configuration; it will never unlock functionality.",13,MUTED,false));attach(c);
-        LinearLayout p=card();p.addView(text("Privacy & permissions",17,TEXT,true));gap(p,8);p.addView(text("No internet permission or background automation service is requested. Files remain with their original source. A temporary read grant is given to the destination receiving your share. Captions, queue and reported metrics are saved on your phone. The receiving social app handles uploads independently.",13,MUTED,false));attach(p);
+        LinearLayout p=card();p.addView(text("Privacy & permissions",17,TEXT,true));gap(p,8);p.addView(text("Internet permission is used only when you explicitly refresh a public Bluesky or mastodon.social post. No background automation service is requested. Files remain with their original source. A temporary read grant is given to the destination receiving your share. Captions, queue and reported metrics are saved on your phone. The receiving social app handles uploads independently.",13,MUTED,false));attach(p);
         LinearLayout z=card();z.addView(text("Device data",17,TEXT,true));gap(z,8);z.addView(text("Local drafts and analytics are not synced. Deleting this app removes its workspace. Original files and published posts are not deleted by UploadBench.",13,MUTED,false));gap(z,10);button(z,"Clear all local data",false,()->new AlertDialog.Builder(this).setTitle("Clear workspace?").setMessage("This deletes all local drafts, metrics and confirmation records. It won't delete published posts or original media.").setNegativeButton("Cancel",null).setPositiveButton("Clear",(d,v)->{Set<String> old=new HashSet<>();for(Workspace.Post pp:w.posts)for(Workspace.Media m:pp.media)old.add(m.uri);w=new Workspace();w.create();for(String u:old)releaseIfUnused(u);storageError=false;prefs.edit().clear().apply();save();tab="Compose";render();}).show());attach(z);
     }
     @Override protected void onActivityResult(int req,int result,Intent data){
@@ -227,7 +233,7 @@ public class MainActivity extends Activity {
         if(android.os.Build.VERSION.SDK_INT<29)return;
         thumbnails.execute(()->{try{Bitmap b=getContentResolver().loadThumbnail(Uri.parse(m.uri),new android.util.Size(dp(92),dp(92)),null);runOnUiThread(()->{if(!isDestroyed())image.setImageBitmap(b);});}catch(Exception ignored){}});
     }
-    @Override protected void onDestroy(){thumbnails.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){thumbnails.shutdownNow();metricWorker.shutdownNow();super.onDestroy();}
     private String pretty(long n){if(n<0)return "Size unavailable";if(n<1024*1024)return (n/1024)+" KB";return String.format(Locale.ROOT,"%.1f MB",n/1048576.0);}
     private String date(long n){return DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT).format(new Date(n));}
     private String num(Long n){return n==null?"—":String.format(Locale.getDefault(),"%,d",n);}

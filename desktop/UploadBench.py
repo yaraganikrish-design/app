@@ -4,6 +4,10 @@ from pathlib import Path
 from core import *
 import direct_publish as direct
 import extra_publish as extra
+import oauth_setup as setup
+import bluesky_oauth
+import meta_oauth
+import oauth_link_pin
 BG='#10131d'; PANEL='#1b2030'; EDGE='#30394c'; TEXT='#f4f5fb'; MUTED='#aeb8cd'; PURPLE='#cdc5ff'; GREEN='#8de9c2'
 class App:
     def __init__(self,root):
@@ -220,69 +224,166 @@ class App:
         for n in direct.NAMES:
             try:self.connected[n]=direct.vault_get(n)
             except Exception:self.connected[n]=None
+    def oauth_config(self,n):
+        try:return direct.vault_get(setup.vault_key(n))
+        except Exception:return None
     def accounts(self):
-        notes={'Instagram':'Meta app permissions and eligible professional account required. Local image hosting needs a supported route.','Facebook':'Authorized Facebook Page and publishing permissions required.','X':'Official API is paid; free assisted route only.','LinkedIn':'App registration and appropriate posting permissions required.','Threads':'Meta app and supported media publishing permissions required.','Pinterest':'Production publishing requires approved Standard access.'}
-        portals={'YouTube':'https://console.cloud.google.com/apis/credentials','Bluesky':'https://bsky.app/settings/app-passwords','Mastodon':'https://mastodon.social/','Facebook':'https://developers.facebook.com/apps/','Instagram':'https://developers.facebook.com/apps/','Threads':'https://developers.facebook.com/apps/','LinkedIn':'https://www.linkedin.com/developers/apps','Pinterest':'https://developers.pinterest.com/apps/'}
-        overview=self.card(self.main);overview.pack(fill='x',pady=(0,10))
-        self.label(overview,'Connect accounts once · '+str(sum(bool(x) for x in self.connected.values()))+' / 8 direct',17,TEXT,True).pack(fill='x')
-        self.label(overview,'Developer test access may require official app setup and review. Your token is stored only on this computer; you may need to reconnect when it expires.',11,MUTED).pack(fill='x',pady=4)
+        overview=self.card(self.main);overview.pack(fill='x',pady=(0,12))
+        connected=sum(bool(self.connected.get(n)) for n in direct.NAMES)
+        self.label(overview,'Connect your creator accounts',19,TEXT,True).pack(fill='x')
+        self.label(overview,f'{connected} of 8 identities connected · Browser sign-in; no access-token copying',12,GREEN,True).pack(fill='x',pady=(5,3))
+        self.label(overview,'UploadBench opens the official authorization page once per account, receives the callback on this PC, and keeps credentials in Windows Credential Manager. Developer app registration and permissions are still required on certain platforms.',11,MUTED).pack(fill='x',pady=4)
+        if connected<8:self.button(overview,'Connect next account',self.connect_next,True).pack(fill='x',pady=7)
+        self.button(overview,'Prepare a live test draft',self.prepare_test_draft).pack(fill='x',pady=3)
+        if not(self.connected.get('Facebook') and self.connected.get('Instagram')):
+            self.button(overview,'Connect Facebook Page + Instagram together',lambda:self.connect('Facebook',both=True)).pack(fill='x',pady=3)
+        details={'YouTube':'Google desktop client setup · private uploads available for testing',
+                 'Bluesky':'Official AT Protocol browser OAuth · Bluesky-hosted account · developer test client',
+                 'Mastodon':'Official mastodon.social browser OAuth · no developer setup',
+                 'Facebook':'Facebook Login for Business · choose an authorized Page',
+                 'Instagram':'Facebook Login for Business · linked eligible professional account',
+                 'Threads':'Threads OAuth · registered HTTPS local development callback',
+                 'LinkedIn':'Native PKCE when enabled · owner-only developer test alternative',
+                 'Pinterest':'Official Pinterest OAuth · choose an owned board'}
         for n in PLATFORMS:
-            a=self.card(self.main);a.pack(fill='x',pady=(0,10));self.label(a,n,17,TEXT,True).pack(fill='x')
-            if n in direct.NAMES:
-                account=self.connected.get(n)
-                if account:
-                    self.label(a,'Identity verified · '+account.get('label','Account'),11,GREEN).pack(fill='x')
-                    self.button(a,'Disconnect locally',lambda n=n:self.disconnect(n)).pack(fill='x',pady=5)
-                else:
-                    self.label(a,{'YouTube':'Connect using a Google desktop OAuth client JSON.','Bluesky':'Authorize using a revocable Bluesky app password.','Mastodon':'Sign in once on mastodon.social.','Facebook':'Developer test access: authorized Page token.','Instagram':'Developer test access: professional ID and Facebook Login for Business token.','Threads':'Developer test access: token with Threads publishing access.','LinkedIn':'Developer test access: OpenID and w_member_social token.','Pinterest':'Developer test access: token and owned board ID.'}[n],11,MUTED).pack(fill='x')
-                    self.button(a,'Connect '+n,lambda n=n:self.connect(n),True).pack(fill='x',pady=5)
-                    if n in portals and n!='Mastodon':self.button(a,'Official developer setup',lambda n=n:webbrowser.open(portals[n])).pack(fill='x',pady=3)
-            else:
-                self.label(a,'Assisted only · '+notes[n],11,MUTED).pack(fill='x')
+            a=self.card(self.main);a.pack(fill='x',pady=(0,10))
+            self.label(a,n,17,TEXT,True).pack(fill='x')
+            if n not in direct.NAMES:
+                self.label(a,'Assisted only · official X API is paid.',11,MUTED).pack(fill='x');continue
+            account=self.connected.get(n);k=setup.key_for(n);cfg=self.oauth_config(n) if k in setup.PORTALS else True
+            if account:
+                self.label(a,'Identity verified at connection · '+str(account.get('label','Account')),11,GREEN,True).pack(fill='x')
+                if not (account.get('mode')=='oauth' or account.get('oauth')) and n not in ('YouTube','Mastodon'):self.label(a,'Older local authorization · reconnect using the browser to upgrade.',10,MUTED).pack(fill='x')
+            else:self.label(a,'Ready to sign in' if cfg else 'One-time developer setup required',11,GREEN if cfg else MUTED).pack(fill='x')
+            self.label(a,details[n],10,MUTED).pack(fill='x',pady=(3,7))
+            r=tk.Frame(a,bg=PANEL);r.pack(fill='x')
+            self.button(r,('Reconnect' if account else 'Sign in')+' with '+n,lambda n=n:self.connect(n),True).pack(side='left')
+            if k in setup.PORTALS:self.button(r,'Developer setup',lambda n=n:self.configure_oauth(n)).pack(side='left',padx=6)
+            if account:self.button(r,'Disconnect',lambda n=n:self.disconnect(n)).pack(side='left',padx=4)
+    def configure_oauth(self,n):
+        key=setup.key_for(n)
+        if key not in setup.PORTALS:return None
+        existing=self.oauth_config(n) or {};result={}
+        if key=='YouTube':
+            if not messagebox.askokcancel('Google developer setup',setup.GUIDES[key]+'\n\nImport the downloaded JSON now?'):return None
+            f=filedialog.askopenfilename(title='Official Google Desktop client JSON',filetypes=[('Google OAuth JSON','*.json')])
+            if not f:return None
+            try:
+                cfg=setup.validate(key,f);direct.vault_put(setup.vault_key(n),cfg);self.render();return cfg
+            except Exception as e:
+                messagebox.showerror('Setup not saved',str(e) if isinstance(e,direct.ConnectError) else 'Secure local storage is unavailable.');return None
+        win=tk.Toplevel(self.root);win.title(key+' · developer application setup');win.configure(bg=BG);win.geometry('730x670');win.minsize(600,500);win.transient(self.root);win.grab_set()
+        top=tk.Frame(win,bg=BG,padx=18,pady=16);top.pack(fill='x')
+        self.label(top,key+' · one-time developer setup',19,TEXT,True).pack(fill='x')
+        self.label(top,setup.GUIDES[key],11,MUTED).pack(fill='x',pady=5)
+        self.button(top,'Open official developer portal',lambda:webbrowser.open(setup.PORTALS[key])).pack(anchor='w')
+        foot=tk.Frame(win,bg=BG,padx=18,pady=12);foot.pack(side='bottom',fill='x')
+        view=tk.Frame(win,bg=BG);view.pack(fill='both',expand=True)
+        canvas=tk.Canvas(view,bg=BG,highlightthickness=0);bar=ttk.Scrollbar(view,orient='vertical',command=canvas.yview);bar.pack(side='right',fill='y');canvas.pack(side='left',fill='both',expand=True);canvas.configure(yscrollcommand=bar.set)
+        pane=tk.Frame(canvas,bg=BG,padx=18,pady=4);item=canvas.create_window((0,0),window=pane,anchor='nw');pane.bind('<Configure>',lambda e:canvas.configure(scrollregion=canvas.bbox('all')));canvas.bind('<Configure>',lambda e:canvas.itemconfig(item,width=e.width))
+        form={};mode=tk.StringVar(value=existing.get('mode','native'))
+        if key=='LinkedIn':
+            ttk.Radiobutton(pane,text='Native PKCE (LinkedIn must enable it for your client ID)',value='native',variable=mode).pack(anchor='w',pady=4)
+            ttk.Radiobutton(pane,text='My own private developer test · app secret required',value='owner_test',variable=mode).pack(anchor='w',pady=4)
+        def field(name,label,secret=False,chooser=False):
+            self.label(pane,label,11,TEXT,True).pack(fill='x',pady=(10,3));var=tk.StringVar(value=existing.get(name,''));form[name]=var
+            line=tk.Frame(pane,bg=BG);line.pack(fill='x');entry=ttk.Entry(line,textvariable=var,show='•' if secret else '');entry.pack(side='left',fill='x',expand=True,ipady=3)
+            if chooser:self.button(line,'Choose…',lambda:var.set(filedialog.askopenfilename(parent=win,filetypes=[('PEM files','*.pem *.crt *.key'),('All files','*.*')]) or var.get())).pack(side='left',padx=(5,0))
+        field('client_id','Official app / client ID')
+        field('client_secret','Your own application secret (not a social password)' if key!='LinkedIn' else 'Application secret · only used for private developer test',True)
+        if key=='Meta':field('config_id','Facebook Login for Business configuration ID')
+        if key=='Threads':field('tls_cert','Trusted certificate PEM for uploadbench.local',chooser=True);field('tls_key','Private key PEM for the certificate',chooser=True)
+        redirect_label=self.label(pane,'',10,GREEN,True);redirect_label.pack(fill='x',pady=(12,3))
+        def show_redirect(*_):
+            redirect=setup.redirect_for(key,mode.get())
+            redirect_label.config(text='Register this exact redirect URI: '+redirect if redirect else 'Native PKCE uses a dynamically chosen 127.0.0.1 loopback port.')
+        mode.trace_add('write',show_redirect);show_redirect()
+        self.button(pane,'Copy callback URI',lambda:self.copy_text(setup.redirect_for(key,mode.get()))).pack(anchor='w',pady=4)
+        self.label(pane,'For this personal test, secrets stay in Windows Credential Manager. Never distribute your private developer app secret or send it in chat. Provider review may still be needed.',10,MUTED).pack(fill='x',pady=5)
+        def save_config():
+            raw={k:v.get() for k,v in form.items()};raw['mode']=mode.get()
+            try:
+                c=setup.validate(key,raw);direct.vault_put(setup.vault_key(n),c);result['config']=c;win.destroy()
+            except direct.ConnectError as ex:messagebox.showerror('Setup needs attention',str(ex),parent=win)
+            except Exception:messagebox.showerror('Setup needs attention','Secure local storage unavailable.',parent=win)
+        self.button(foot,'Save developer setup',save_config,True).pack(fill='x')
+        self.button(foot,'Cancel',win.destroy).pack(fill='x',pady=(5,0))
+        self.root.wait_window(win)
+        if result:self.render()
+        return result.get('config')
+    def connect_next(self):
+        if self.direct_busy:return
+        order=('Mastodon','Bluesky','YouTube','Facebook','Instagram','LinkedIn','Threads','Pinterest')
+        missing=[n for n in order if not self.connected.get(n)]
+        if not missing:return
+        ready=[n for n in missing if setup.key_for(n) not in setup.PORTALS or self.oauth_config(n)]
+        n=(ready or missing)[0]
+        self.connect(n,both=n=='Facebook' and not self.connected.get('Instagram'))
+    def prepare_test_draft(self):
+        if self.direct_busy:return
+        if not messagebox.askokcancel('Prepare a test draft','Create a clearly marked local test draft? This does not publish anything. Only choose designated test accounts and explicitly review visibility before uploading.'):return
+        self.new();p=self.p();p['title']='UploadBench connectivity test';p['caption']='UPLOADBENCH TEST — authorized connectivity check. Please ignore.';p['tags']='';p['destinations']=[n for n in direct.NAMES if self.connected.get(n)];self.save();self.project_list();self.render()
     def disconnect(self,n):
-        if not messagebox.askyesno('Disconnect account','Remove the locally saved authorization? Revoke the app permission in your platform settings if needed.'):return
+        if not messagebox.askyesno('Disconnect account','Remove the locally saved authorization? Revoke the app permission in your platform settings if needed. Developer setup remains on this PC.'):return
         try:direct.vault_remove(n);self.connected[n]=None;self.render()
         except Exception:messagebox.showerror('Disconnect','Could not remove the local authorization.')
+    def select_oauth_asset(self,operation,title,choices):
+        """Provider enumeration is performed off-thread. Only safe labels reach the GUI."""
+        result={};finished=threading.Event()
+        def show():
+            try:
+                window=tk.Toplevel(self.root);window.title(title);window.configure(bg=BG);window.geometry('620x430');window.transient(operation);window.grab_set()
+                self.label(window,title,18,TEXT,True).pack(fill='x',padx=18,pady=(15,4))
+                self.label(window,'Choose the account or board you intend to publish to.',11,MUTED).pack(fill='x',padx=18,pady=4)
+                box=tk.Listbox(window,bg=PANEL,fg=TEXT,selectbackground='#51486b',font=('Segoe UI',11),selectmode='browse',exportselection=False)
+                box.pack(fill='both',expand=True,padx=18,pady=8)
+                for c in choices:box.insert('end',str(c.get('label') or c.get('name') or 'Account'))
+                if len(choices)==1:box.selection_set(0)
+                def choose():
+                    v=box.curselection()
+                    if not v:return
+                    result['choice']=choices[v[0]];window.destroy()
+                self.button(window,'Use selected account',choose,True).pack(fill='x',padx=18,pady=3)
+                self.button(window,'Cancel',window.destroy).pack(fill='x',padx=18,pady=(3,15))
+                self.root.wait_window(window)
+                if operation.winfo_exists():operation.grab_set()
+            finally:finished.set()
+        self.root.after(0,show)
+        if not finished.wait(300):return None
+        return result.get('choice')
     def operation_dialog(self,title,detail):
-        win=tk.Toplevel(self.root);win.title(title);win.configure(bg=BG);win.geometry('500x170');win.transient(self.root);win.grab_set()
+        win=tk.Toplevel(self.root);win.title(title);win.configure(bg=BG);win.geometry('520x190');win.transient(self.root);win.grab_set()
         win.protocol('WM_DELETE_WINDOW',lambda:None)
         self.label(win,title,18,TEXT,True).pack(fill='x',padx=20,pady=(20,8))
         status=self.label(win,detail,11,MUTED);status.pack(fill='x',padx=20,pady=8)
         return win,status
-    def connect(self,n):
+    def connect(self,n,both=False):
         if self.direct_busy:return
-        params=()
-        if n=='YouTube':
-            f=filedialog.askopenfilename(title='Choose official Google Desktop OAuth client JSON',filetypes=[('Google OAuth JSON','*.json')])
-            if not f:return
-            fn=direct.youtube_connect;params=(f,)
-        elif n=='Bluesky':
-            if not messagebox.askokcancel('Bluesky authorization','Use a revocable app password from Bluesky settings. Never type your regular account password here.'):return
-            handle=simpledialog.askstring('Bluesky account','Your Bluesky handle')
+        key=setup.key_for(n);cfg=None;handle=None
+        if key in setup.PORTALS:
+            cfg=self.oauth_config(n) or self.configure_oauth(n)
+            if not cfg:return
+        if n=='Bluesky':
+            handle=simpledialog.askstring('Bluesky browser sign-in','Your public Bluesky handle (for example you.bsky.social). No password or access token is needed here.')
             if not handle:return
-            password=simpledialog.askstring('Bluesky app password','App password (not account password)',show='•')
-            if not password:return
-            fn=direct.bluesky_connect;params=(handle,password)
-        elif n=='Mastodon':fn=direct.mastodon_connect
-        elif n in extra.NAMES:
-            info={'Facebook':'pages_manage_posts, pages_read_engagement and Page access token','Instagram':'Facebook Login for Business, instagram_content_publish and professional account ID','Threads':'threads_basic and threads_content_publish','LinkedIn':'openid, profile, w_member_social','Pinterest':'user_accounts:read, boards:read, pins:write'}
-            if not messagebox.askokcancel(n+' developer connection','Use an access token obtained through the official developer portal (not your normal password). Required access: '+info[n]+'. Provider approval may be necessary, and tokens may expire.'):return
-            token=simpledialog.askstring(n+' access token','Paste the official scoped token on your PC only',show='•')
-            if not token:return
-            account=simpledialog.askstring('Instagram professional account','Numeric Instagram professional account ID') if n=='Instagram' else ''
-            board=simpledialog.askstring('Pinterest board','Numeric owned board ID') if n=='Pinterest' else ''
-            if (n=='Instagram' and not account) or (n=='Pinterest' and not board):return
-            fn=extra.connect;params=(n,token,account,board)
-        else:return
-        self.direct_busy=True;win,status=self.operation_dialog('Connecting '+n,'Complete the official authorization in your browser if requested.')
+        self.direct_busy=True;win,status=self.operation_dialog('Connecting '+('Facebook + Instagram' if both else n),'Complete sign-in in the official browser. Return here after approval; no access tokens are copied.')
+        def select(title,choices):return self.select_oauth_asset(win,title,choices)
         def worker():
             try:
-                fn(*params);err=None
+                if n=='YouTube':direct.youtube_connect(cfg)
+                elif n=='Mastodon':direct.mastodon_connect()
+                elif n=='Bluesky':bluesky_oauth.connect(handle.strip())
+                elif n in ('Facebook','Instagram'):meta_oauth.meta_connect(cfg,select,names=('Facebook','Instagram') if both else (n,))
+                elif n=='Threads':meta_oauth.threads_connect(cfg,select)
+                elif n=='LinkedIn':oauth_link_pin.linkedin_connect(cfg,select)
+                elif n=='Pinterest':oauth_link_pin.pinterest_connect(cfg,select)
+                err=None
             except direct.ConnectError as e:err=str(e)
-            except Exception:err='Could not authorize. Check account permissions, app credentials, browser sign-in, and Windows Credential Manager.'
+            except Exception:err='Could not authorize. Check the registered callback, app approval, scopes, browser sign-in and Windows Credential Manager.'
             def finish():
                 self.direct_busy=False;win.destroy();self.reload_accounts();self.render()
                 if err:messagebox.showerror('Connection unsuccessful',err)
+                else:self.statusvar.set('Authorization completed · verify the selected identity before publishing')
             self.root.after(0,finish)
         threading.Thread(target=worker,daemon=True).start()
     def direct_candidates(self):

@@ -31,20 +31,20 @@ jobs:
       - name: Package Windows executable
         run: |
           python -m pip install pyinstaller==6.11.1
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --collect-data googleapiclient --collect-submodules keyring.backends --name UploadBench-0.7.0-PC desktop/UploadBench.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --collect-data googleapiclient --collect-submodules keyring.backends --name UploadBench-0.8.0-PC desktop/UploadBench.py
       - name: Verify executable and checksum
         shell: pwsh
         run: |
-          $file = 'dist/UploadBench-0.7.0-PC.exe'
+          $file = 'dist/UploadBench-0.8.0-PC.exe'
           if (!(Test-Path $file)) { throw 'Executable was not produced' }
           $p = Start-Process $file -ArgumentList '--smoke' -PassThru -Wait
           if ($p.ExitCode -ne 0) { throw "Packaged GUI smoke failed: $($p.ExitCode)" }
           $h = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
-          "$h  UploadBench-0.7.0-PC.exe" | Out-File -Encoding ascii 'dist/UploadBench-0.7.0-PC.exe.sha256'
+          "$h  UploadBench-0.8.0-PC.exe" | Out-File -Encoding ascii 'dist/UploadBench-0.8.0-PC.exe.sha256'
       - uses: actions/upload-artifact@v4
         with:
-          name: UploadBench-0.7.0-PC
+          name: UploadBench-0.8.0-PC
           path: |
-            dist/UploadBench-0.7.0-PC.exe
-            dist/UploadBench-0.7.0-PC.exe.sha256
+            dist/UploadBench-0.8.0-PC.exe
+            dist/UploadBench-0.8.0-PC.exe.sha256
           retention-days: 5

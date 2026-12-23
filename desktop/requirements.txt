@@ -3,3 +3,4 @@ google-auth-oauthlib>=1.2,<2
 keyring>=25,<26
 requests>=2.32,<3
 Pillow>=12,<13
+cryptography>=44,<49

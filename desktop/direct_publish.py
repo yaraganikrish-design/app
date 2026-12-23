@@ -10,19 +10,70 @@ EXTRA_NAMES=('Facebook','Instagram','Threads','LinkedIn','Pinterest')
 NAMES=('YouTube','Bluesky','Mastodon')+EXTRA_NAMES
 SERVICE='UploadBench-direct-v1'
 class ConnectError(ValueError): pass
-def vault_get(name):
+def _vault_backend():
     import keyring
-    raw=keyring.get_password(SERVICE,name)
-    return json.loads(raw) if raw else None
-def vault_put(name,value):
-    import keyring
-    # Never use an unknown fallback backend that may persist plaintext.
     if not keyring.get_keyring().__class__.__module__.startswith('keyring.backends.Windows'):
         raise ConnectError('Windows Credential Manager is not available.')
-    keyring.set_password(SERVICE,name,json.dumps(value))
+    return keyring
+def _manifest(raw):
+    if not raw:return None
+    try:d=json.loads(raw)
+    except (ValueError,TypeError):return None
+    if isinstance(d,dict) and set(d)=={'_vault_id','_vault_chunks'}:
+        if isinstance(d['_vault_id'],str) and re.fullmatch(r'[0-9a-f]{32}',d['_vault_id']) and type(d['_vault_chunks']) is int and 1<=d['_vault_chunks']<=128:return d
+        raise ConnectError('Saved credential metadata is invalid. Reconnect the account.')
+    return None
+def _part(name,m,i):return name+'--'+m['_vault_id']+'--'+str(i)
+def _clean_chunks(keyring,name,m):
+    if m:
+        for i in range(m['_vault_chunks']):
+            try:keyring.delete_password(SERVICE,_part(name,m,i))
+            except Exception:pass
+def vault_get(name):
+    keyring=_vault_backend()
+    raw=keyring.get_password(SERVICE,name)
+    if not raw:return None
+    try:
+        m=_manifest(raw)
+        if m:
+            parts=[keyring.get_password(SERVICE,_part(name,m,i)) for i in range(m['_vault_chunks'])]
+            if any(not isinstance(v,str) or not v for v in parts):raise ConnectError('Saved credential is incomplete. Reconnect the account.')
+            raw=''.join(parts)
+        d=json.loads(raw)
+        if not isinstance(d,dict):raise ValueError()
+        return d
+    except (ValueError,TypeError) as exc:
+        if isinstance(exc,ConnectError):raise
+        raise ConnectError('Saved credential is invalid. Reconnect the account.') from None
+def vault_put(name,value):
+    keyring=_vault_backend()
+    raw=json.dumps(value,ensure_ascii=True,separators=(',',':'))
+    old=_manifest(keyring.get_password(SERVICE,name))
+    # WinVault credential blobs are size-limited. Use a small, generation-bound
+    # manifest; each chunk remains independently encrypted by the OS credential vault.
+    if len(raw)<=900:
+        keyring.set_password(SERVICE,name,raw)
+        _clean_chunks(keyring,name,old);return
+    parts=[raw[i:i+900] for i in range(0,len(raw),900)]
+    if len(parts)>128:raise ConnectError('Authorization is too large for secure local storage.')
+    m={'_vault_id':secrets.token_hex(16),'_vault_chunks':len(parts)}
+    marker=json.dumps(m,separators=(',',':'))
+    try:
+        for i,part in enumerate(parts):keyring.set_password(SERVICE,_part(name,m,i),part)
+        keyring.set_password(SERVICE,name,marker)
+    except Exception:
+        try:
+            if keyring.get_password(SERVICE,name)!=marker:_clean_chunks(keyring,name,m)
+        except Exception:pass
+        raise ConnectError('Could not save authorization securely. Reconnect the account.') from None
+    _clean_chunks(keyring,name,old)
 def vault_remove(name):
-    import keyring
-    if vault_get(name):keyring.delete_password(SERVICE,name)
+    keyring=_vault_backend()
+    raw=keyring.get_password(SERVICE,name)
+    if raw:
+        m=_manifest(raw)
+        keyring.delete_password(SERVICE,name)
+        _clean_chunks(keyring,name,m)
 def _blue_host(host):
     return host=='bsky.social' or bool(re.fullmatch(r'[a-z0-9.-]+\.host\.bsky\.network',host or ''))
 def _url_ok(url):
@@ -53,53 +104,54 @@ def bluesky_connect(handle,password):
     data={'label':s['handle'],'did':s['did'],'pds':endpoint.rstrip('/'),'access':s['accessJwt'],'refresh':s['refreshJwt']}
     vault_put('Bluesky',data);return data['label']
 def bluesky_refresh(a):
+    if a.get('mode')=='oauth':
+        from bluesky_oauth import refresh
+        return refresh(a)
     s=req('POST',a['pds']+'/xrpc/com.atproto.server.refreshSession',a['refresh'])
     if s.get('did')!=a['did'] or not s.get('accessJwt') or not s.get('refreshJwt'):raise ConnectError('Reconnect the Bluesky account.')
     a=dict(a,access=s['accessJwt'],refresh=s['refreshJwt'])
     vault_put('Bluesky',a);return a
 def _mastodon_oauth():
-    state=secrets.token_urlsafe(32);verifier=secrets.token_urlsafe(64)
-    challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
-    received={}
-    class Callback(BaseHTTPRequestHandler):
-        def log_message(self,*args):pass
-        def do_GET(self):
-            u=urlsplit(self.path);q=parse_qs(u.query)
-            if u.path!='/callback' or q.get('state',[None])[0]!=state:
-                self.send_response(400);self.end_headers();return
-            received['code']=q.get('code',[''])[0];received['error']=q.get('error',[''])[0]
-            self.send_response(200);self.send_header('Content-Type','text/plain; charset=utf-8');self.end_headers();self.wfile.write(b'Authorization received. Return to UploadBench.')
-    with HTTPServer(('127.0.0.1',0),Callback) as server:
-        server.timeout=1
-        redirect=f'http://127.0.0.1:{server.server_port}/callback'
+    from oauth_local import LocalOAuthCallback, pkce, authorization_code
+    verifier,challenge=pkce()
+    with LocalOAuthCallback() as cb:
         scope='read:accounts write:media write:statuses'
-        app=req('POST','https://mastodon.social/api/v1/apps',data={'client_name':'UploadBench','redirect_uris':redirect,'scopes':scope})
-        params={'client_id':app['client_id'],'redirect_uri':redirect,'scope':scope,'response_type':'code','state':state,'code_challenge':challenge,'code_challenge_method':'S256'}
-        if not webbrowser.open('https://mastodon.social/oauth/authorize?'+urlencode(params)):raise ConnectError('Could not open the official authorization page.')
-        deadline=time.monotonic()+180
-        while not received and time.monotonic()<deadline:server.handle_request()
-        if not received.get('code'):raise ConnectError('Authorization cancelled or expired.')
-        result=req('POST','https://mastodon.social/oauth/token',data={'grant_type':'authorization_code','client_id':app['client_id'],'client_secret':app['client_secret'],'redirect_uri':redirect,'code':received['code'],'code_verifier':verifier,'scope':scope})
-    return result['access_token']
+        app=req('POST','https://mastodon.social/api/v1/apps',data={'client_name':'UploadBench','redirect_uris':cb.redirect_uri,'scopes':scope})
+        params={'client_id':app['client_id'],'redirect_uri':cb.redirect_uri,'scope':scope,'response_type':'code','state':cb.state,'code_challenge':challenge,'code_challenge_method':'S256'}
+        code=authorization_code(cb.open_and_wait('https://mastodon.social/oauth/authorize?'+urlencode(params),allowed_hosts={'mastodon.social'}))
+        result=req('POST','https://mastodon.social/oauth/token',data={'grant_type':'authorization_code','client_id':app['client_id'],'client_secret':app['client_secret'],'redirect_uri':cb.redirect_uri,'code':code,'code_verifier':verifier,'scope':scope})
+        token=result.get('access_token')
+        if not isinstance(token,str) or len(token)<16 or any(c.isspace() for c in token):raise ConnectError('Mastodon authorization did not return a valid session.')
+        return token
 def mastodon_connect():
     token=_mastodon_oauth()
     info=req('GET','https://mastodon.social/api/v1/accounts/verify_credentials',token)
     a={'label':info['acct']+'@mastodon.social' if '@' not in info['acct'] else info['acct'],'id':info['id'],'access':token}
-    vault_put('Mastodon',a);return a['label']
-def youtube_connect(path):
+    a['mode']='oauth';vault_put('Mastodon',a);return a['label']
+def youtube_config(source):
+    try:cfg=source if isinstance(source,dict) else json.loads(pathlib.Path(source).read_text('utf-8'))
+    except (ValueError,OSError):raise ConnectError('Select a valid official Google Desktop OAuth client JSON.') from None
+    p=cfg.get('installed',{}) if isinstance(cfg,dict) else {}
+    if not isinstance(p,dict) or not re.fullmatch(r'[A-Za-z0-9_-]+\.apps\.googleusercontent\.com',str(p.get('client_id',''))) or p.get('auth_uri')!='https://accounts.google.com/o/oauth2/auth' or p.get('token_uri')!='https://oauth2.googleapis.com/token' or not p.get('client_secret'):raise ConnectError('Select an official Google Desktop OAuth client JSON.')
+    return {'installed':{k:p[k] for k in ('client_id','client_secret','auth_uri','token_uri')}}
+def youtube_connect(source):
     from google_auth_oauthlib.flow import InstalledAppFlow
     from googleapiclient.discovery import build
-    cfg=json.loads(pathlib.Path(path).read_text('utf-8'))
-    p=cfg.get('installed',{})
-    if not str(p.get('client_id','')).endswith('.apps.googleusercontent.com') or p.get('auth_uri')!='https://accounts.google.com/o/oauth2/auth' or p.get('token_uri')!='https://oauth2.googleapis.com/token':raise ConnectError('Select an official Google desktop OAuth client JSON.')
+    cfg=youtube_config(source)
     scopes=['https://www.googleapis.com/auth/youtube.upload','https://www.googleapis.com/auth/youtube.readonly']
     flow=InstalledAppFlow.from_client_config(cfg,scopes,autogenerate_code_verifier=True)
-    creds=flow.run_local_server(host='127.0.0.1',port=0,open_browser=True,timeout_seconds=180,prompt='consent')
+    from oauth_local import LocalOAuthCallback, authorization_code
+    with LocalOAuthCallback() as cb:
+        flow.redirect_uri=cb.redirect_uri
+        url,_=flow.authorization_url(access_type='offline',prompt='consent',state=cb.state)
+        code=authorization_code(cb.open_and_wait(url,allowed_hosts={'accounts.google.com'}))
+        flow.fetch_token(code=code)
+        creds=flow.credentials
     api=build('youtube','v3',credentials=creds,cache_discovery=False)
     items=api.channels().list(part='snippet',mine=True,maxResults=50).execute().get('items',[])
     if len(items)!=1:raise ConnectError('Select a single YouTube channel during authorization.')
     a={'label':items[0]['snippet']['title'],'id':items[0]['id'],'credentials':json.loads(creds.to_json())}
-    vault_put('YouTube',a);return a['label']
+    a['mode']='oauth';vault_put('YouTube',a);return a['label']
 def preflight(name,title,body,files,options=None):
     if name in EXTRA_NAMES:
         from extra_publish import preflight as other_preflight
@@ -130,6 +182,10 @@ def _facet_tags(text):
     return out
 def bluesky_publish(a,body,paths,mime):
     a=bluesky_refresh(a)
+    if a.get('mode')=='oauth':
+        from bluesky_oauth import request as oauth_request
+        send=lambda method,url,**kw:oauth_request(method,url,a,**kw)
+    else:send=lambda method,url,**kw:req(method,url,a['access'],**kw)
     record={'$type':'app.bsky.feed.post','text':body,'createdAt':datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00','Z')}
     facets=_facet_tags(body)
     if facets:record['facets']=facets
@@ -144,11 +200,11 @@ def bluesky_publish(a,body,paths,mime):
                 else:img.convert('RGBA').save(buf,'PNG',optimize=True)
                 raw=buf.getvalue();ratio={'width':img.width,'height':img.height}
             if len(raw)>1000000:raise ConnectError('An image exceeds the 1 MB limit after safe metadata removal.')
-            blob=req('POST',a['pds']+'/xrpc/com.atproto.repo.uploadBlob',a['access'],headers={'Content-Type':m},data=raw).get('blob')
+            blob=send('POST',a['pds']+'/xrpc/com.atproto.repo.uploadBlob',headers={'Content-Type':m},data=raw).get('blob')
             if not blob:raise ConnectError('Image upload did not return a blob.')
             imgs.append({'alt':'','image':blob,'aspectRatio':ratio})
         record['embed']={'$type':'app.bsky.embed.images','images':imgs}
-    result=req('POST',a['pds']+'/xrpc/com.atproto.repo.createRecord',a['access'],json={'repo':a['did'],'collection':'app.bsky.feed.post','record':record})
+    result=send('POST',a['pds']+'/xrpc/com.atproto.repo.createRecord',json={'repo':a['did'],'collection':'app.bsky.feed.post','record':record})
     uri=result.get('uri','');match=re.fullmatch(r'at://([^/]+)/app\.bsky\.feed\.post/([A-Za-z0-9._~-]+)',uri)
     if not match or match[1]!=a['did'] or not result.get('cid'):raise ConnectError('No matching post receipt. Check the account before retrying.')
     return f'https://bsky.app/profile/{a["did"]}/post/{match[2]}'
@@ -189,6 +245,16 @@ def youtube_publish(a,title,body,paths,privacy,tag_text):
 def publish(name,a,title,body,files,visibility,key,tag_text='',made_for_kids=None,options=None):
     if name in EXTRA_NAMES:
         from extra_publish import publish as other_publish
+        preflight(name,title,body,files,options)
+        if name=='Threads':
+            from meta_oauth import refresh_threads
+            a=refresh_threads(a)
+        elif name=='LinkedIn':
+            from oauth_link_pin import linkedin_refresh
+            a=linkedin_refresh(a)
+        elif name=='Pinterest':
+            from oauth_link_pin import pinterest_refresh
+            a=pinterest_refresh(a)
         return other_publish(name,a,title,body,files,visibility,options)
     paths,mime=preflight(name,title,body,files)
     if name=='Bluesky':
